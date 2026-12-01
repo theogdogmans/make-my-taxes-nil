@@ -4,7 +4,7 @@ import { ChoosingSchoolApp } from "@/components/nil/ChoosingSchoolApp";
 export const metadata: Metadata = {
   title: "Choosing a school - NIL",
   description:
-    "Compare states by NIL tax and NIL law before you choose a school. Pick any states and see the Division I schools in each.",
+    "Compare school NIL offers by after-tax cash. Pick states, enter yearly or total offers per school, then commit to one for planning.",
 };
 
 export default function ChoosingSchoolPage() {

@@ -23,6 +23,13 @@ import {
   STATE_DATA_AS_OF,
 } from "./state";
 import { getTaxYearParams } from "./tax-years";
+import {
+  ACTIVITY_LABEL,
+  activityGetsNonresidentIncomeTax,
+  COMMON_NEXUS_SALES,
+  COMMON_NEXUS_TRANSACTIONS,
+  flagMerchNexus,
+} from "../nil/sourcing";
 import type {
   AthleteProfile,
   ComparisonResult,
@@ -42,6 +49,7 @@ export const DEFAULT_GOALS: GoalProfile = {
 export const DEFAULT_NIL_RULES: NilRules = {
   athleteSstb: true,
   outOfStateAppearances: [],
+  merchSalesByState: [],
 };
 
 const MAX_HORIZON_YEARS = 5;
@@ -83,11 +91,11 @@ function resolveNilRules(profile: AthleteProfile): NilRules {
 }
 
 /**
- * Nonresident state tax on NIL income earned at appearances in other states.
- * Each state's share of gross NIL income is applied to net business income, and
- * that state's own brackets and prorated standard deduction are used. Appearances
- * in the same state are combined first. The resident state's credit for taxes
- * paid elsewhere is not modeled.
+ * Nonresident state tax on NIL income from services performed in other states
+ * (appearances / social-ads). Licensing and merchandise rows are excluded from
+ * this income-tax pass and handled via tips / the merch nexus checklist.
+ * Each state's share of gross NIL income is applied to net business income.
+ * The resident state's credit for taxes paid elsewhere is not modeled.
  */
 function nonResidentStateTax(profile: AthleteProfile, netIncome: number): number {
   const rules = resolveNilRules(profile);
@@ -96,6 +104,8 @@ function nonResidentStateTax(profile: AthleteProfile, netIncome: number): number
   const shareByState = new Map<string, number>();
   for (const a of rules.outOfStateAppearances) {
     if (!a.state || a.state === profile.taxResidencyState) continue;
+    const activity = a.activity ?? "appearance";
+    if (activity !== "appearance" && activity !== "social_ads") continue;
     const share = Math.min(1, Math.max(0, a.amount) / gross);
     shareByState.set(a.state, (shareByState.get(a.state) ?? 0) + share);
   }
@@ -308,7 +318,9 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
   const distributions = Math.max(0, passThrough) * profile.distributionRate;
   const nilOrdinary = salary + Math.max(passThrough, 0);
   const nilState = nilStateTax(profile, otherIncome, nilOrdinary);
-  const nonResState = nonResidentStateTax(profile, Math.max(0, passThrough));
+  // Apportion salary and K-1 profit by where NIL income was earned. Using only
+  // pass-through undercounted nonresident tax when a large share of cash was wages.
+  const nonResState = nonResidentStateTax(profile, nilOrdinary);
   const stateIncomeTax = nilState + nonResState;
 
   const nilShare = agiCorrect > 0 ? nilOrdinary / agiCorrect : 1;
@@ -522,25 +534,63 @@ function buildTips(profile: AthleteProfile, results: EntityResult[]): string[] {
   }
 
   const rules = resolveNilRules(profile);
-  const nonResidentStates = [
-    ...new Set(
-      rules.outOfStateAppearances
-        .filter((a) => a.state && a.state !== profile.taxResidencyState)
-        .map((a) => a.state),
-    ),
-  ];
+  const serviceAway = rules.outOfStateAppearances.filter(
+    (a) =>
+      a.state &&
+      a.state !== profile.taxResidencyState &&
+      a.amount > 0 &&
+      activityGetsNonresidentIncomeTax(a.activity),
+  );
+  const licenseAway = rules.outOfStateAppearances.filter(
+    (a) =>
+      a.state &&
+      a.amount > 0 &&
+      (a.activity ?? "appearance") === "licensing",
+  );
+  const merchAway = rules.outOfStateAppearances.filter(
+    (a) =>
+      a.state &&
+      a.amount > 0 &&
+      (a.activity ?? "appearance") === "merchandise",
+  );
+  const nonResidentStates = [...new Set(serviceAway.map((a) => a.state))];
   if (nonResidentStates.length > 0) {
+    const kinds = [
+      ...new Set(
+        serviceAway.map((a) => ACTIVITY_LABEL[a.activity ?? "appearance"]),
+      ),
+    ].join(", ");
     tips.push(
-      `Out-of-state appearances in ${nonResidentStates.join(", ")} are taxed as nonresident income. Check each state's rules and whether your resident state gives a credit.`,
+      `Away-state service income (${kinds}) in ${nonResidentStates.join(", ")} is modeled as nonresident income tax. Confirm each state's sourcing rules and whether your resident state gives a credit.`,
     );
     for (const code of nonResidentStates) {
       const other = getState(code);
       if (!other.hasIncomeTax) {
         tips.push(
-          `${other.name} has no individual income tax, so appearances there add no state income tax.`,
+          `${other.name} has no individual income tax, so service income there adds no state income tax in this model.`,
         );
       }
     }
+  }
+  if (licenseAway.length > 0) {
+    tips.push(
+      "Pure licensing / name-and-likeness rows are treated as following residence for income tax in this model (no extra nonresident income tax). States can differ—confirm with a CPA.",
+    );
+  }
+  if (merchAway.length > 0) {
+    tips.push(
+      "Merchandise income rows do not add nonresident income tax here. Track destination-state sales in the merch nexus checklist for sales-tax collection risk.",
+    );
+  }
+  const merchFlags = flagMerchNexus(rules.merchSalesByState ?? []).filter(
+    (f) => f.flagged,
+  );
+  if (merchFlags.length > 0) {
+    tips.push(
+      `Merch sales may create sales-tax economic nexus in ${merchFlags
+        .map((f) => f.state)
+        .join(", ")} (common educational thresholds: $${COMMON_NEXUS_SALES.toLocaleString("en-US")} sales and/or ${COMMON_NEXUS_TRANSACTIONS} transactions). Use the merch sales-tax calculator for average-rate collection estimates; exact thresholds and marketplace rules vary.`,
+    );
   }
 
   const best = [...results].sort((a, b) => b.afterTaxCash - a.afterTaxCash)[0];
@@ -773,6 +823,22 @@ export function runComparison(profile: AthleteProfile): ComparisonResult {
   }
   if (residentState.corporateNote) {
     warnings.push(`${residentState.name} corporate note: ${residentState.corporateNote}`);
+  }
+
+  const nilRulesFinal = resolveNilRules(profile);
+  if ((nilRulesFinal.merchSalesByState ?? []).some((r) => r.sales > 0 || r.transactions > 0)) {
+    warnings.push(
+      "Merch sales-tax estimates use Tax Foundation combined state + average local rates. They do not model city overrides, exemptions, or marketplace facilitator collection.",
+    );
+  }
+  if (
+    nilRulesFinal.outOfStateAppearances.some(
+      (a) => (a.activity ?? "appearance") === "social_ads" && a.amount > 0,
+    )
+  ) {
+    warnings.push(
+      "Social / ad deals: sourcing often follows where you filmed or performed the work. Contracts that are pure licensing may source differently—tag the row correctly.",
+    );
   }
 
   return {

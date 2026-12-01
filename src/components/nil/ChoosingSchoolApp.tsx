@@ -1,7 +1,20 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { money, pct } from "@/lib/format";
+import {
+  createOffer,
+  formatMoneyInput,
+  parseMoneyInput,
+  rankSchoolOffers,
+  saveCommittedSchool,
+  schoolKey,
+  toCommittedPayload,
+  yearlyIncomeFromOffer,
+  type OfferBasis,
+  type SchoolOffer,
+} from "@/lib/nil/offers";
 import {
   nilStatusShort,
   PLANNING_STATES,
@@ -18,7 +31,7 @@ import type { FilingStatus } from "@/lib/types";
 import { NilLawCard } from "./NilLawCard";
 
 const DEFAULT_STATES = ["FL", "TX", "CA"];
-const DEFAULT_DEAL = 200000;
+const STATE_SAMPLE_DEAL = 200_000;
 
 function taxSummary(code: string): string {
   const s = PLANNING_STATES.find((x) => x.code === code)!;
@@ -26,48 +39,159 @@ function taxSummary(code: string): string {
   return `${s.structureLabel}, top ${(s.individualRate * 100).toFixed(2)}%`;
 }
 
+function filingLabel(status: FilingStatus): string {
+  return status === "mfj" ? "Married filing jointly" : "Single";
+}
+
 export function ChoosingSchoolApp() {
-  const [nilIncome, setNilIncome] = useState(DEFAULT_DEAL);
-  const [filingStatus, setFilingStatus] = useState<FilingStatus>("single");
+  const router = useRouter();
+  const pathname = usePathname();
   const [selected, setSelected] = useState<string[]>(DEFAULT_STATES);
-  const [shortlist, setShortlist] = useState<string[]>([]);
+  const [offers, setOffers] = useState<Record<string, SchoolOffer>>({});
+  /** Draft text for offer amounts so commas / clearing while typing still work. */
+  const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
+  const [expandedState, setExpandedState] = useState<string | null>(DEFAULT_STATES[0]);
+  const [committingKey, setCommittingKey] = useState<string | null>(null);
+
+  // Soft-nav can keep this page's client state; clear the in-flight Commit label
+  // when we land back here so recommit works after Clearing on Already Committed.
+  useEffect(() => {
+    if (pathname !== "/choosing-a-school") return;
+    setCommittingKey(null);
+  }, [pathname]);
+
+  const offerList = useMemo(() => Object.values(offers), [offers]);
+  const offerRankings = useMemo(() => rankSchoolOffers(offerList), [offerList]);
+  const topOfferCash = offerRankings[0]?.yearOneCash ?? 0;
+  /** Checked schools still waiting on an offer amount — show them in the table. */
+  const pendingOffers = useMemo(
+    () =>
+      offerList
+        .filter((o) => yearlyIncomeFromOffer(o) <= 0)
+        .sort((a, b) => a.schoolName.localeCompare(b.schoolName)),
+    [offerList],
+  );
+
+  /** Quick-view state table follows the largest entered offer (not a fixed $200k sample). */
+  const quickView = useMemo(() => {
+    const scored = offerList
+      .map((offer) => ({
+        offer,
+        yearly: yearlyIncomeFromOffer(offer),
+      }))
+      .filter((row) => row.yearly > 0)
+      .sort((a, b) => b.yearly - a.yearly);
+    if (scored[0]) {
+      return {
+        nilIncome: scored[0].yearly,
+        filingStatus: scored[0].offer.filingStatus,
+        fromOffers: true as const,
+        sourceSchool: scored[0].offer.schoolName,
+      };
+    }
+    return {
+      nilIncome: STATE_SAMPLE_DEAL,
+      filingStatus: "single" as const,
+      fromOffers: false as const,
+      sourceSchool: null,
+    };
+  }, [offerList]);
 
   const rankings = useMemo(
     () =>
       selected
-        .map((code) => rankState({ nilIncome, filingStatus, state: code }))
+        .map((code) =>
+          rankState({
+            nilIncome: quickView.nilIncome,
+            filingStatus: quickView.filingStatus,
+            state: code,
+          }),
+        )
         .sort((a, b) => b.bestCash - a.bestCash),
-    [selected, nilIncome, filingStatus],
+    [selected, quickView],
   );
   const topCash = rankings[0]?.bestCash ?? 0;
 
-  const shortlistRows = useMemo(() => {
-    const byCode = new Map(rankings.map((r) => [r.code, r]));
-    return shortlist
-      .map((key) => {
-        const [name, code] = key.split("|");
-        const school = schoolsInState(code).find((s) => s.name === name);
-        const rank = byCode.get(code);
-        return school && rank ? { key, school, rank } : null;
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
-      .sort((a, b) => b.rank.bestCash - a.rank.bestCash);
-  }, [shortlist, rankings]);
-
   function toggleState(code: string) {
-    setSelected((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
-    );
-    if (selected.includes(code)) {
-      // Dropping a state also removes its schools from the shortlist.
-      setShortlist((prev) => prev.filter((k) => !k.endsWith(`|${code}`)));
-    }
+    setSelected((prev) => {
+      const on = prev.includes(code);
+      const next = on ? prev.filter((c) => c !== code) : [...prev, code];
+      if (on) {
+        setOffers((current) => {
+          const copy = { ...current };
+          for (const key of Object.keys(copy)) {
+            if (key.endsWith(`|${code}`)) delete copy[key];
+          }
+          return copy;
+        });
+        setAmountDrafts((drafts) => {
+          const next = { ...drafts };
+          for (const key of Object.keys(next)) {
+            if (key.endsWith(`|${code}`)) delete next[key];
+          }
+          return next;
+        });
+        setExpandedState((open) => (open === code ? null : open));
+      } else {
+        setExpandedState(code);
+      }
+      return next;
+    });
   }
 
-  function toggleSchool(key: string) {
-    setShortlist((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
-    );
+  function toggleSchool(school: {
+    name: string;
+    state: string;
+    conference: string;
+    transitioning?: true;
+  }) {
+    const key = schoolKey(school);
+    setOffers((prev) => {
+      if (prev[key]) {
+        const copy = { ...prev };
+        delete copy[key];
+        setAmountDrafts((drafts) => {
+          const next = { ...drafts };
+          delete next[key];
+          return next;
+        });
+        return copy;
+      }
+      return { ...prev, [key]: createOffer(school) };
+    });
+  }
+
+  function updateOffer(key: string, patch: Partial<SchoolOffer>) {
+    setOffers((prev) => {
+      const current = prev[key];
+      if (!current) return prev;
+      return { ...prev, [key]: { ...current, ...patch } };
+    });
+  }
+
+  function setOfferAmount(key: string, raw: string) {
+    setAmountDrafts((prev) => ({ ...prev, [key]: raw }));
+    updateOffer(key, { amount: parseMoneyInput(raw) });
+  }
+
+  function commitOfferAmountDraft(key: string) {
+    const offer = offers[key];
+    if (!offer) return;
+    setAmountDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    // Normalize whatever they typed (including 1,200,000) into a clean number.
+    updateOffer(key, { amount: parseMoneyInput(amountDrafts[key] ?? String(offer.amount)) });
+  }
+
+  function commitToSchool(key: string) {
+    const row = offerRankings.find((r) => r.offer.key === key);
+    if (!row) return;
+    setCommittingKey(key);
+    saveCommittedSchool(toCommittedPayload(row));
+    router.push("/already-committed");
   }
 
   return (
@@ -80,46 +204,16 @@ export function ChoosingSchoolApp() {
           Choosing a school
         </h1>
         <p className="mt-4 max-w-3xl leading-relaxed text-muted">
-          Pick the states you are considering. We run the same sample NIL deal
-          through each state&apos;s income tax rules and rank them by year-1
-          after-tax cash. Each state&apos;s NIL law is shown next to its tax
-          result. Then pick schools from the states you are considering.
+          Pick states, open a state, and check each school you are considering.
+          Enter that school&apos;s NIL offer (yearly or total package) and its own
+          filing setup. We rank every school separately by year-1 after-tax cash.
+          When you are ready, commit to one school to carry those numbers into
+          Already Committed planning.
         </p>
       </header>
 
-      {/* Inputs */}
+      {/* States */}
       <section className="panel space-y-6 p-5 sm:p-6">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-sm text-muted">
-            Sample NIL deal income (per year)
-            <input
-              type="number"
-              min={0}
-              step={5000}
-              className="input-field mt-2 max-w-xs"
-              value={nilIncome}
-              onChange={(e) => setNilIncome(Math.max(0, Number(e.target.value) || 0))}
-            />
-            <span className="mt-2 block text-xs">
-              The same amount is used for every state.
-            </span>
-          </label>
-          <label className="block text-sm text-muted">
-            Filing status
-            <select
-              className="input-field mt-2 max-w-xs"
-              value={filingStatus}
-              onChange={(e) => setFilingStatus(e.target.value as FilingStatus)}
-            >
-              <option value="single">Single</option>
-              <option value="mfj">Married filing jointly</option>
-            </select>
-            <span className="mt-2 block text-xs">
-              No other wages or expenses are included, so only the state changes.
-            </span>
-          </label>
-        </div>
-
         <div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-lg text-foam">
@@ -138,7 +232,9 @@ export function ChoosingSchoolApp() {
                 className="btn-ghost px-3 py-1.5 text-xs"
                 onClick={() => {
                   setSelected([]);
-                  setShortlist([]);
+                  setOffers({});
+                  setAmountDrafts({});
+                  setExpandedState(null);
                 }}
               >
                 Clear
@@ -146,12 +242,13 @@ export function ChoosingSchoolApp() {
             </div>
           </div>
           <p className="mt-1 text-xs text-muted">
-            Select as many as you need. If you are being recruited in several
-            states, add them all.
+            Select states first. Then open a state below and enter offers on the
+            schools recruiting you.
           </p>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
             {PLANNING_STATES.map((s) => {
               const on = selected.includes(s.code);
+              const offerCount = offerList.filter((o) => o.state === s.code).length;
               return (
                 <button
                   key={s.code}
@@ -166,7 +263,8 @@ export function ChoosingSchoolApp() {
                 >
                   <span className="block font-medium">{s.name}</span>
                   <span className="block text-[11px] text-muted">
-                    {s.code} · {schoolsInState(s.code).length} D1 schools
+                    {s.code} · {schoolsInState(s.code).length} D1
+                    {offerCount > 0 ? ` · ${offerCount} offers` : ""}
                   </span>
                 </button>
               );
@@ -175,16 +273,417 @@ export function ChoosingSchoolApp() {
         </div>
       </section>
 
-      {/* Ranking */}
+      {/* Offer comparison */}
       <section className="panel p-5 sm:p-6">
         <h2 className="font-display text-xl text-foam">
-          States ranked by year-1 after-tax cash
+          Offers ranked by year-1 after-tax cash
         </h2>
         <p className="mt-1 text-xs text-muted">
-          Sample deal of {money(nilIncome)} for {filingStatus === "mfj" ? "married filing jointly" : "a single filer"},
-          tax year {PLANNING_TAX_YEAR}. Each row uses the best structure for
-          that state. NIL law status is shown for context and is not part of the
-          ranking.
+          Every checked school appears here. Enter an offer amount to rank it by
+          year-1 after-tax cash (tax year {PLANNING_TAX_YEAR}). Total-package
+          offers use amount ÷ years. Schools stay separate even when numbers
+          match.
+        </p>
+
+        {offerList.length === 0 ? (
+          <p className="mt-6 text-sm text-muted">
+            Open a selected state below, check a school, and enter its offer to
+            see the ranking.
+          </p>
+        ) : (
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[880px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-line text-xs uppercase tracking-wider text-muted">
+                  <th className="py-2 pr-3 font-medium">#</th>
+                  <th className="py-2 pr-3 font-medium">School</th>
+                  <th className="py-2 pr-3 font-medium">Offer</th>
+                  <th className="py-2 pr-3 font-medium">Yearly NIL</th>
+                  <th className="py-2 pr-3 font-medium">Year-1 after-tax</th>
+                  <th className="py-2 pr-3 font-medium">Package after-tax</th>
+                  <th className="py-2 pr-3 font-medium">Vs. top</th>
+                  <th className="py-2 pr-3 font-medium">Commit</th>
+                </tr>
+              </thead>
+              <tbody className="text-foam">
+                {offerRankings.map((row, i) => {
+                  const gap = row.yearOneCash - topOfferCash;
+                  const { offer, ranking } = row;
+                  return (
+                    <tr key={offer.key} className="border-b border-line/60 align-top">
+                      <td className="py-3 pr-3 text-muted">{i + 1}</td>
+                      <td className="py-3 pr-3">
+                        <span className="font-medium">{offer.schoolName}</span>
+                        <span className="block text-xs text-muted">
+                          {ranking.name} · {offer.conference}
+                        </span>
+                        <span className="block text-xs text-muted">
+                          {filingLabel(offer.filingStatus)} · {ranking.bestLabel}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 text-xs text-muted">
+                        {money(offer.amount)}
+                        <span className="block">
+                          {offer.basis === "yearly"
+                            ? "per year"
+                            : `total ÷ ${offer.years} yrs`}
+                        </span>
+                        {offer.basis === "total" && (
+                          <span className="mt-1 inline-block rounded bg-sun/15 px-1.5 py-0.5 text-[10px] font-semibold text-sun">
+                            Not annual — tax uses {money(row.yearlyIncome)}/yr
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <span className="font-semibold">{money(row.yearlyIncome)}</span>
+                        {offer.basis === "total" && (
+                          <span className="block text-[10px] text-sun">
+                            {money(offer.amount)} ÷ {offer.years}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-3 font-semibold">{money(row.yearOneCash)}</td>
+                      <td className="py-3 pr-3">
+                        {money(row.totalCash)}
+                        <span className="block text-xs text-muted">
+                          {offer.years} × year-1
+                        </span>
+                      </td>
+                      <td
+                        className={`py-3 pr-3 ${gap === 0 ? "text-mint" : "text-coral"}`}
+                      >
+                        {gap === 0 ? "Top" : `-${money(Math.abs(gap))}`}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <button
+                          type="button"
+                          className="btn-primary px-3 py-1.5 text-xs"
+                          disabled={committingKey === offer.key}
+                          onClick={() => commitToSchool(offer.key)}
+                        >
+                          {committingKey === offer.key ? "Opening…" : "Commit"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {pendingOffers.map((offer) => {
+                  const stateName =
+                    PLANNING_STATES.find((s) => s.code === offer.state)?.name ??
+                    offer.state;
+                  return (
+                    <tr
+                      key={offer.key}
+                      className="border-b border-line/60 align-top text-muted"
+                    >
+                      <td className="py-3 pr-3">—</td>
+                      <td className="py-3 pr-3">
+                        <span className="font-medium text-foam">
+                          {offer.schoolName}
+                        </span>
+                        <span className="block text-xs">
+                          {stateName} · {offer.conference}
+                        </span>
+                        <span className="block text-xs">
+                          {filingLabel(offer.filingStatus)} · awaiting offer
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 text-xs" colSpan={5}>
+                        Enter an offer amount below to rank this school.
+                      </td>
+                      <td className="py-3 pr-3">
+                        <button
+                          type="button"
+                          className="btn-primary px-3 py-1.5 text-xs opacity-40"
+                          disabled
+                        >
+                          Commit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Schools + offer entry */}
+      <section className="panel space-y-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-display text-xl text-foam">
+            Enter offers by school
+          </h2>
+          <p className="mt-1 text-xs text-muted">
+            Click a state to open its Division I schools. Checking a school adds
+            it to the comparison and unlocks that school&apos;s offer fields.
+          </p>
+        </div>
+
+        {rankings.length === 0 && (
+          <p className="text-sm text-muted">Select a state first.</p>
+        )}
+
+        <div className="space-y-3">
+          {rankings.map((r) => {
+            const schools = schoolsInState(r.code);
+            const checked = offerList.filter((o) => o.state === r.code).length;
+            const open = expandedState === r.code;
+            return (
+              <div
+                key={r.code}
+                className="rounded-xl border border-line bg-ink/30 p-4 open:bg-ink/50"
+              >
+                <button
+                  type="button"
+                  className="flex w-full cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-left"
+                  aria-expanded={open}
+                  onClick={() =>
+                    setExpandedState((prev) => (prev === r.code ? null : r.code))
+                  }
+                >
+                  <span className="font-medium text-foam">{r.name}</span>
+                  <span className="text-xs text-muted">
+                    {schools.length === 0
+                      ? "No NCAA Division I schools"
+                      : `${schools.length} Division I schools`}
+                    {checked > 0 ? ` · ${checked} with offers` : ""}
+                  </span>
+                </button>
+
+                {open && schools.length > 0 && (
+                  <ul className="mt-4 space-y-3">
+                    {schools.map((school) => {
+                      const key = schoolKey(school);
+                      const offer = offers[key];
+                      const on = Boolean(offer);
+                      return (
+                        <li
+                          key={key}
+                          className={`rounded-xl border p-3 ${
+                            on
+                              ? "border-mint/50 bg-mint/5"
+                              : "border-line/60 hover:border-mint/30"
+                          }`}
+                        >
+                          <label className="flex cursor-pointer items-start gap-3 text-sm">
+                            <input
+                              type="checkbox"
+                              className="mt-1 accent-mint"
+                              checked={on}
+                              onChange={() => toggleSchool(school)}
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-foam">
+                                {school.name}
+                                {school.transitioning ? " " : null}
+                                {school.transitioning && (
+                                  <span className="rounded bg-sun/15 px-1.5 py-0.5 text-[10px] text-sun">
+                                    moving to D1
+                                  </span>
+                                )}
+                              </span>
+                              <span className="block text-xs text-muted">
+                                {school.conference}
+                              </span>
+                            </span>
+                          </label>
+
+                          {offer && (
+                            <div className="mt-3 grid gap-3 border-t border-line/50 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                              <label className="block text-xs text-muted">
+                                Offer amount ($)
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  placeholder="e.g. 1200000 or 1,200,000"
+                                  className="input-field mt-1.5"
+                                  value={
+                                    amountDrafts[key] ??
+                                    formatMoneyInput(offer.amount)
+                                  }
+                                  onChange={(e) =>
+                                    setOfferAmount(key, e.target.value)
+                                  }
+                                  onBlur={() => commitOfferAmountDraft(key)}
+                                />
+                                <span className="mt-1 block text-[11px] text-muted">
+                                  Parsed as{" "}
+                                  <span className="text-foam">
+                                    {money(offer.amount)}
+                                  </span>
+                                  {offer.amount <= 0
+                                    ? " — enter the full offer to rank this school"
+                                    : ""}
+                                </span>
+                              </label>
+
+                              <fieldset className="block text-xs text-muted">
+                                <legend className="mb-1.5">Offer type</legend>
+                                <div className="flex gap-2">
+                                  {(
+                                    [
+                                      ["yearly", "Yearly (annual)"],
+                                      ["total", "Total package"],
+                                    ] as const
+                                  ).map(([value, label]) => {
+                                    const active = offer.basis === value;
+                                    return (
+                                      <button
+                                        key={value}
+                                        type="button"
+                                        aria-pressed={active}
+                                        className={`rounded-lg border px-3 py-2 text-xs transition ${
+                                          active
+                                            ? value === "total"
+                                              ? "border-sun bg-sun/15 text-foam"
+                                              : "border-mint bg-mint/15 text-foam"
+                                            : "border-line text-muted hover:border-mint/40"
+                                        }`}
+                                        onClick={() =>
+                                          updateOffer(key, {
+                                            basis: value as OfferBasis,
+                                          })
+                                        }
+                                      >
+                                        {label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </fieldset>
+
+                              <label className="block text-xs text-muted">
+                                {offer.basis === "total"
+                                  ? "Years in the package"
+                                  : "Years to project"}
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={10}
+                                  step={1}
+                                  className="input-field mt-1.5"
+                                  value={offer.years}
+                                  onChange={(e) =>
+                                    updateOffer(key, {
+                                      years: Math.max(
+                                        1,
+                                        Math.min(
+                                          10,
+                                          Math.round(Number(e.target.value) || 1),
+                                        ),
+                                      ),
+                                    })
+                                  }
+                                />
+                              </label>
+
+                              <label className="block text-xs text-muted">
+                                Filing status for this school
+                                <select
+                                  className="input-field mt-1.5"
+                                  value={offer.filingStatus}
+                                  onChange={(e) =>
+                                    updateOffer(key, {
+                                      filingStatus: e.target
+                                        .value as FilingStatus,
+                                    })
+                                  }
+                                >
+                                  <option value="single">Single</option>
+                                  <option value="mfj">
+                                    Married filing jointly
+                                  </option>
+                                </select>
+                              </label>
+
+                              <div className="space-y-2 text-xs sm:col-span-2 lg:col-span-4">
+                                <p className="text-muted">
+                                  Modeled yearly NIL used for tax ranking:{" "}
+                                  <span className="font-semibold text-foam">
+                                    {money(
+                                      offer.basis === "yearly"
+                                        ? offer.amount
+                                        : offer.amount /
+                                            Math.max(1, offer.years),
+                                    )}
+                                  </span>
+                                  {offer.basis === "total"
+                                    ? ` (${money(offer.amount)} ÷ ${offer.years} years)`
+                                    : " (annual amount as entered)"}
+                                  .
+                                </p>
+                                {offer.basis === "total" && offer.amount > 0 && (
+                                  <p className="rounded-lg border border-sun/40 bg-sun/10 px-3 py-2 text-sun">
+                                    Total package spreads the offer across years.
+                                    Tax ranking uses{" "}
+                                    <span className="font-semibold text-foam">
+                                      {money(
+                                        offer.amount /
+                                          Math.max(1, offer.years),
+                                      )}
+                                    </span>
+                                    /year, not {money(offer.amount)}. If{" "}
+                                    {money(offer.amount)} is the annual offer,
+                                    switch back to{" "}
+                                    <span className="font-semibold">Yearly (annual)</span>.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {offerList.length > 0 && (
+          <button
+            type="button"
+            className="btn-ghost px-3 py-1.5 text-xs"
+            onClick={() => {
+              setOffers({});
+              setAmountDrafts({});
+            }}
+          >
+            Clear all offers
+          </button>
+        )}
+      </section>
+
+      {/* State tax backdrop */}
+      <section className="panel p-5 sm:p-6">
+        <h2 className="font-display text-xl text-foam">
+          State tax quick view
+        </h2>
+        <p className="mt-1 text-xs text-muted">
+          {quickView.fromOffers ? (
+            <>
+              After-tax cash below uses your largest entered offer yearly NIL of{" "}
+              <span className="text-foam">{money(quickView.nilIncome)}</span>
+              {quickView.sourceSchool
+                ? ` (from ${quickView.sourceSchool})`
+                : ""}
+              {" "}for{" "}
+              {quickView.filingStatus === "mfj"
+                ? "married filing jointly"
+                : "a single filer"}
+              . Every selected state is run on that same amount so you can compare
+              tax rules.
+            </>
+          ) : (
+            <>
+              No school offers entered yet, so this quick view uses a{" "}
+              {money(STATE_SAMPLE_DEAL)} sample for a single filer. Enter offers
+              above and this table will switch to those amounts.
+            </>
+          )}
         </p>
 
         {rankings.length === 0 ? (
@@ -218,7 +717,9 @@ export function ChoosingSchoolApp() {
                         </span>
                       </td>
                       <td className="py-3 pr-3">{r.bestLabel}</td>
-                      <td className="py-3 pr-3 font-semibold">{money(r.bestCash)}</td>
+                      <td className="py-3 pr-3 font-semibold">
+                        {money(r.bestCash)}
+                      </td>
                       <td
                         className={`py-3 pr-3 ${gap === 0 ? "text-mint" : "text-coral"}`}
                       >
@@ -238,112 +739,6 @@ export function ChoosingSchoolApp() {
                 })}
               </tbody>
             </table>
-          </div>
-        )}
-      </section>
-
-      {/* Schools */}
-      <section className="panel space-y-4 p-5 sm:p-6">
-        <div>
-          <h2 className="font-display text-xl text-foam">Schools in your states</h2>
-          <p className="mt-1 text-xs text-muted">
-            Every NCAA Division I school in each selected state (365 total, including
-            schools moving up to Division I). Check the schools you are considering to
-            build a shortlist.
-          </p>
-        </div>
-
-        {rankings.length === 0 && (
-          <p className="text-sm text-muted">Select a state first.</p>
-        )}
-
-        <div className="space-y-3">
-          {rankings.map((r) => {
-            const schools = schoolsInState(r.code);
-            const checked = shortlist.filter((k) => k.endsWith(`|${r.code}`)).length;
-            return (
-              <details
-                key={r.code}
-                className="group rounded-xl border border-line bg-ink/30 p-4 open:bg-ink/50"
-              >
-                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-foam">{r.name}</span>
-                  <span className="text-xs text-muted">
-                    {schools.length === 0
-                      ? "No NCAA Division I schools"
-                      : `${schools.length} Division I schools`}
-                    {checked > 0 ? ` · ${checked} on shortlist` : ""}
-                  </span>
-                </summary>
-                {schools.length > 0 && (
-                  <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {schools.map((school) => {
-                      const key = `${school.name}|${school.state}`;
-                      const on = shortlist.includes(key);
-                      return (
-                        <li key={key}>
-                          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line/60 p-2.5 text-sm hover:border-mint/40">
-                            <input
-                              type="checkbox"
-                              className="mt-1 accent-mint"
-                              checked={on}
-                              onChange={() => toggleSchool(key)}
-                            />
-                            <span>
-                              <span className="block text-foam">
-                                {school.name}
-                                {school.transitioning && (
-                                  <span className="ml-2 rounded bg-sun/15 px-1.5 py-0.5 text-[10px] text-sun">
-                                    moving to D1
-                                  </span>
-                                )}
-                              </span>
-                              <span className="block text-xs text-muted">
-                                {school.conference}
-                              </span>
-                            </span>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </details>
-            );
-          })}
-        </div>
-
-        {shortlist.length > 0 && (
-          <div className="rounded-xl border border-mint/40 bg-mint/5 p-4">
-            <h3 className="font-display text-lg text-foam">
-              Your shortlist ({shortlistRows.length})
-            </h3>
-            <p className="mt-1 text-xs text-muted">
-              Schools are ranked by their state&apos;s year-1 after-tax cash on the sample deal.
-            </p>
-            <ul className="mt-3 divide-y divide-line/60 text-sm">
-              {shortlistRows.map(({ key, school, rank }) => (
-                <li key={key} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <span>
-                    <span className="text-foam">{school.name}</span>{" "}
-                    <span className="text-xs text-muted">
-                      {rank.name} · {school.conference}
-                    </span>
-                  </span>
-                  <span className="text-foam">
-                    {money(rank.bestCash)}
-                    <span className="ml-2 text-xs text-muted">{rank.bestLabel}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              className="btn-ghost mt-3 px-3 py-1.5 text-xs"
-              onClick={() => setShortlist([])}
-            >
-              Clear shortlist
-            </button>
           </div>
         )}
       </section>
@@ -372,7 +767,8 @@ export function ChoosingSchoolApp() {
                 </li>
                 {r.stateInfo.localAvgPctOfAgi > 0 && (
                   <li>
-                    Local income tax (statewide average): {r.stateInfo.localAvgPctOfAgi}% of AGI
+                    Local income tax (statewide average):{" "}
+                    {r.stateInfo.localAvgPctOfAgi}% of AGI
                   </li>
                 )}
                 <li>
@@ -393,27 +789,32 @@ export function ChoosingSchoolApp() {
         <h2 className="font-display text-lg text-foam">What this does not show</h2>
         <ul className="list-disc space-y-2 pl-5">
           <li>
-            The ranking compares tax on the same sample deal only. It does not include
-            the school&apos;s offer, playing time, coaching, cost of living, housing, or
-            travel.
+            Offer ranking uses the NIL dollars you enter for each school. It does
+            not include playing time, coaching, cost of living, housing, or travel.
           </li>
           <li>
-            Federal tax is the same in every state, so only state tax changes the
-            ranking. Arkansas school-paid NIL income is exempt from state income tax;
-            this calculator does not model that exemption.
+            Total-package mode spreads the entered total evenly across the years
+            you set. Real deals may front-load or back-load payments.
           </li>
           <li>
-            Pending federal change: the {FEDERAL_NIL_BILL.name} {FEDERAL_NIL_BILL.status}{" "}
-            {FEDERAL_NIL_BILL.effect}
+            Package after-tax multiplies year-1 cash by the number of years. It is
+            a simple projection, not a full multi-year filing forecast.
           </li>
           <li>
-            Under the House v. NCAA settlement, the College Sports Commission reviews
-            third-party NIL deals of $600 or more through NIL Go. This applies across
-            states, not just to the ones here.
+            Arkansas school-paid NIL income is exempt from state income tax; this
+            calculator does not model that exemption.
           </li>
           <li>
-            Not legal or tax advice. Confirm current rules with your state legislature
-            and a tax professional before you decide.
+            Pending federal change: the {FEDERAL_NIL_BILL.name}{" "}
+            {FEDERAL_NIL_BILL.status} {FEDERAL_NIL_BILL.effect}
+          </li>
+          <li>
+            Under the House v. NCAA settlement, the College Sports Commission
+            reviews third-party NIL deals of $600 or more through NIL Go.
+          </li>
+          <li>
+            Not legal or tax advice. Confirm current rules with your state
+            legislature and a tax professional before you decide.
           </li>
         </ul>
       </section>

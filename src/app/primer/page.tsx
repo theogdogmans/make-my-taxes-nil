@@ -102,6 +102,59 @@ export default function PrimerPage() {
         </p>
       </Section>
 
+      <Section title="Nexus & multi-state NIL (where does the tax go?)">
+        <p className="text-muted leading-relaxed">
+          Two different questions get mixed together in class: (1){" "}
+          <strong className="text-foam">income tax sourcing</strong> — which
+          state taxes the dollars you earned; and (2){" "}
+          <strong className="text-foam">sales-tax economic nexus</strong> — whether
+          selling product into a state creates a duty to collect sales tax.
+          Your resident state generally taxes all income. Other states tax income
+          sourced to them. Credits often reduce double tax, but thresholds and
+          rules differ.
+        </p>
+        <ul className="list-disc space-y-2 pl-5 text-muted">
+          <li>
+            <strong className="text-foam">Appearances / events / shoots:</strong>{" "}
+            Usually sourced to the state where you physically performed. Can
+            create a nonresident income-tax return even for one day.
+          </li>
+          <li>
+            <strong className="text-foam">Social media or ads:</strong> Often
+            sourced where you filmed or created the content. A post made in your
+            dorm and a shoot flown into another state are not the same fact
+            pattern—tag them separately in the planner.
+          </li>
+          <li>
+            <strong className="text-foam">Pure licensing (name / likeness):</strong>{" "}
+            Many states follow the athlete&apos;s residence for intangible / royalty
+            style NIL. This site does not add nonresident income tax for licensing
+            rows; confirm with a CPA when the contract is mixed.
+          </li>
+          <li>
+            <strong className="text-foam">Merchandise sales:</strong> Business
+            profit is usually income-taxed where you are a resident. Selling into
+            other states can create sales-tax economic nexus once you cross that
+            state&apos;s threshold (commonly discussed around $100,000 of sales
+            and/or 200 transactions—exact rules vary; marketplace facilitators may
+            already collect). Use the merch checklist in the planner / Already
+            Committed page as a flag, not a filing.
+          </li>
+        </ul>
+        <p className="text-muted leading-relaxed">
+          IRS guidance also tells athletes to track where NIL services are
+          performed for state tax. See the{" "}
+          <Link href="/planner" className="text-mint underline">
+            planner
+          </Link>{" "}
+          multi-state deal tags and the{" "}
+          <Link href="/already-committed" className="text-mint underline">
+            Already Committed
+          </Link>{" "}
+          nexus notes.
+        </p>
+      </Section>
+
       <div className="mt-10 flex flex-wrap gap-3">
         <Link href="/planner" className="btn-primary">
           Open the planner

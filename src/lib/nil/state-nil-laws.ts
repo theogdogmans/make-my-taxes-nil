@@ -13,7 +13,7 @@ export const NIL_LAWS_AS_OF = "October 15, 2026";
 export const FEDERAL_NIL_BILL = {
   name: "Protect College Sports Act (S. 4668)",
   status:
-    "Passed the Senate 77-22 on Sept. 28, 2026. Pending in the House. Not law as of Dec. 1, 2026.",
+    "Passed the Senate 77-22 on Sept. 28, 2026. Held at the House desk since Oct. 5, 2026. As of Dec. 1, 2026, House leaders were still deciding whether to bring the Senate text or an amended version to a floor vote. Not law.",
   effect:
     "If enacted, it would set national rules on athlete pay, eligibility, transfers and agents, and would preempt state NIL laws that conflict with it.",
 } as const;
@@ -76,7 +76,7 @@ export const STATE_NIL_LAWS: readonly StateNilLaw[] = [
   { code: "AR", status: "in_force", schoolPay: "allowed", citation: "Ark. Code Ann. §§ 4-75-1301 to -1308", verification: "conflict",
     conflictNote: "Trackers cite different amendment numbers for the 2025 change. Legislature records confirm Act 839 of 2025.",
     summary: "Schools, foundations and authorized entities may pay athletes for NIL (Act 839 of 2025). Representatives must be licensed by the state. Athletes are not employees.",
-    taxNote: "School-paid NIL income is exempt from Arkansas income tax (Act 839 of 2025). This calculator does not model that exemption, so Arkansas results may be overstated." },
+    taxNote: "Act 839 of 2025 exempts only NIL or revenue-share pay received from an institution of higher education. Private sponsorships and other third-party deals stay taxable (Ark. Att'y Gen. Op. 2026-063). This calculator does not model the school-pay exemption, so Arkansas results can overstate tax when income is school-paid." },
   { code: "CA", status: "in_force", schoolPay: "restricted", citation: "Cal. Educ. Code § 67456", verification: "cross_checked",
     summary: "Fair Pay to Play Act. School direct pay for prospective athletes is prohibited (Drake). Agents must be state-licensed and follow the federal SPARTA act. The statute is silent on employee status. Pending bills were not verified." },
   { code: "CO", status: "in_force", schoolPay: "allowed", citation: "Colo. Rev. Stat. § 23-16-301", verification: "conflict",

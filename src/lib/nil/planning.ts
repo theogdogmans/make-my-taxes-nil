@@ -7,6 +7,7 @@ import type {
   EntityResult,
   EntityType,
   FilingStatus,
+  MerchStateSales,
   OutOfStateAppearance,
 } from "@/lib/types";
 import { D1_SCHOOLS, type D1School } from "./d1-schools";
@@ -32,6 +33,7 @@ export interface SampleDealInput {
   /** State used as both residency and school state for the sample. */
   state: string;
   appearances?: OutOfStateAppearance[];
+  merchSalesByState?: MerchStateSales[];
 }
 
 /**
@@ -58,6 +60,7 @@ export function sampleProfile(input: SampleDealInput): AthleteProfile {
     nilRules: {
       ...DEFAULT_NIL_RULES,
       outOfStateAppearances: input.appearances ?? [],
+      merchSalesByState: input.merchSalesByState ?? [],
     },
     notes: "",
   };

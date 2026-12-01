@@ -1,7 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { money } from "@/lib/format";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { money, pct } from "@/lib/format";
+import {
+  clearCommittedSchool,
+  readCommittedSchool,
+  subscribeCommittedSchool,
+} from "@/lib/nil/offers";
 import {
   nilLawFor,
   nilStatusShort,
@@ -9,10 +14,28 @@ import {
   PLANNING_TAX_YEAR,
   sampleProfile,
 } from "@/lib/nil/planning";
+import {
+  ACTIVITY_LABEL,
+  ACTIVITY_SOURCING_NOTE,
+  activityGetsNonresidentIncomeTax,
+  COMMON_NEXUS_SALES,
+  COMMON_NEXUS_TRANSACTIONS,
+  NIL_INCOME_ACTIVITIES,
+} from "@/lib/nil/sourcing";
+import {
+  combinedSalesTaxRate,
+  estimateMerchSalesTax,
+  SALES_TAX_RATES_AS_OF,
+} from "@/lib/nil/sales-tax";
 import { FEDERAL_NIL_BILL, NIL_LAWS_AS_OF } from "@/lib/nil/state-nil-laws";
 import { nonresidentIncomeTax } from "@/lib/tax/state";
 import { runComparison } from "@/lib/tax/engine";
-import type { FilingStatus, OutOfStateAppearance } from "@/lib/types";
+import type {
+  FilingStatus,
+  MerchStateSales,
+  NilIncomeActivity,
+  OutOfStateAppearance,
+} from "@/lib/types";
 import { NilLawCard } from "./NilLawCard";
 
 const DEFAULT_STATE = "TX";
@@ -20,42 +43,94 @@ const DEFAULT_DEAL = 200000;
 
 type Appearance = OutOfStateAppearance;
 
+function uid() {
+  return Math.random().toString(36).slice(2, 9);
+}
+
 export function AlreadyCommittedApp() {
+  const committed = useSyncExternalStore(
+    subscribeCommittedSchool,
+    readCommittedSchool,
+    () => null,
+  );
   const [playState, setPlayState] = useState(DEFAULT_STATE);
   const [nilIncome, setNilIncome] = useState(DEFAULT_DEAL);
   const [filingStatus, setFilingStatus] = useState<FilingStatus>("single");
   const [appearances, setAppearances] = useState<Appearance[]>([]);
+  const [merchSales, setMerchSales] = useState<MerchStateSales[]>([]);
+  /** Once the athlete edits inputs, stop auto-applying the committed-school seed. */
+  const [manual, setManual] = useState(false);
 
-  const stateInfo = PLANNING_STATES.find((s) => s.code === playState)!;
+  // A new Commit from Choosing a School must re-seed even if Clear left manual=true.
+  useEffect(() => {
+    if (!committed) return;
+    setPlayState(committed.state);
+    setNilIncome(Math.max(0, committed.yearlyNilIncome));
+    setFilingStatus(committed.filingStatus);
+    setManual(false);
+  }, [committed?.committedAt]);
+
+  const effectivePlayState = manual ? playState : (committed?.state ?? playState);
+  const effectiveNilIncome = manual
+    ? nilIncome
+    : (committed ? Math.max(0, committed.yearlyNilIncome) : nilIncome);
+  const effectiveFilingStatus = manual
+    ? filingStatus
+    : (committed?.filingStatus ?? filingStatus);
+
+  const stateInfo = PLANNING_STATES.find((s) => s.code === effectivePlayState)!;
   const outOfState = useMemo(
-    () => appearances.filter((a) => a.state && a.state !== playState && a.amount > 0),
-    [appearances, playState],
+    () =>
+      appearances.filter(
+        (a) => a.state && a.state !== effectivePlayState && a.amount > 0,
+      ),
+    [appearances, effectivePlayState],
   );
 
   const comparison = useMemo(
     () =>
       runComparison(
-        sampleProfile({ nilIncome, filingStatus, state: playState, appearances: outOfState }),
+        sampleProfile({
+          nilIncome: effectiveNilIncome,
+          filingStatus: effectiveFilingStatus,
+          state: effectivePlayState,
+          appearances: outOfState,
+          merchSalesByState: merchSales,
+        }),
       ),
-    [nilIncome, filingStatus, playState, outOfState],
+    [
+      effectiveNilIncome,
+      effectiveFilingStatus,
+      effectivePlayState,
+      outOfState,
+      merchSales,
+    ],
   );
 
   const baseline = useMemo(
-    () => runComparison(sampleProfile({ nilIncome, filingStatus, state: playState })),
-    [nilIncome, filingStatus, playState],
+    () =>
+      runComparison(
+        sampleProfile({
+          nilIncome: effectiveNilIncome,
+          filingStatus: effectiveFilingStatus,
+          state: effectivePlayState,
+        }),
+      ),
+    [effectiveNilIncome, effectiveFilingStatus, effectivePlayState],
   );
 
   const recommended = comparison.results.find((r) => r.entity === comparison.recommended)!;
   const recommendedBaseline = baseline.results.find((r) => r.entity === comparison.recommended)!;
   const awayImpact = recommendedBaseline.afterTaxCash - recommended.afterTaxCash;
 
-  // Rough nonresident tax by state, on gross NIL income sourced there.
+  // Rough nonresident tax by state — service income only (appearance / social-ads).
   const nonresidentRows = useMemo(() => {
     const byState = new Map<string, number>();
     for (const a of outOfState) {
+      if (!activityGetsNonresidentIncomeTax(a.activity)) continue;
       byState.set(a.state, (byState.get(a.state) ?? 0) + a.amount);
     }
-    const total = Math.max(1, nilIncome);
+    const total = Math.max(1, effectiveNilIncome);
     return [...byState.entries()].map(([code, amount]) => {
       const info = PLANNING_STATES.find((s) => s.code === code)!;
       const share = Math.min(1, amount / total);
@@ -66,28 +141,85 @@ export function AlreadyCommittedApp() {
         share,
         hasIncomeTax: info.hasIncomeTax,
         estimate: info.hasIncomeTax
-          ? nonresidentIncomeTax(code, filingStatus, amount, share)
+          ? nonresidentIncomeTax(code, effectiveFilingStatus, amount, share)
           : 0,
       };
     });
-  }, [outOfState, nilIncome, filingStatus]);
+  }, [outOfState, effectiveNilIncome, effectiveFilingStatus]);
+
+  const merchTax = useMemo(
+    () => estimateMerchSalesTax(merchSales),
+    [merchSales],
+  );
+  const merchTaxById = useMemo(() => {
+    const map = new Map<
+      string,
+      { rate: number; estimatedTax: number; flagged: boolean }
+    >();
+    for (const r of merchSales) {
+      const rate = combinedSalesTaxRate(r.state);
+      const flagged =
+        r.sales >= COMMON_NEXUS_SALES ||
+        r.transactions >= COMMON_NEXUS_TRANSACTIONS;
+      map.set(r.id, {
+        rate,
+        estimatedTax: Math.round(r.sales * rate),
+        flagged,
+      });
+    }
+    return map;
+  }, [merchSales]);
 
   const quarterly = recommended.totalTax / 4;
+
+  function touchInputs() {
+    if (!manual) {
+      setPlayState(effectivePlayState);
+      setNilIncome(effectiveNilIncome);
+      setFilingStatus(effectiveFilingStatus);
+      setManual(true);
+    }
+  }
 
   function updateAppearance(id: string, patch: Partial<Appearance>) {
     setAppearances((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
   }
 
   function addAppearance() {
-    const other = PLANNING_STATES.find((s) => s.code !== playState && s.hasIncomeTax);
+    const other = PLANNING_STATES.find(
+      (s) => s.code !== effectivePlayState && s.hasIncomeTax,
+    );
     setAppearances((prev) => [
       ...prev,
-      { id: `app-${Date.now()}`, state: other?.code ?? "", amount: 0 },
+      {
+        id: uid(),
+        state: other?.code ?? "CA",
+        amount: 0,
+        activity: "appearance",
+      },
     ]);
   }
 
   function removeAppearance(id: string) {
     setAppearances((prev) => prev.filter((a) => a.id !== id));
+  }
+
+  function updateMerch(id: string, patch: Partial<MerchStateSales>) {
+    setMerchSales((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    );
+  }
+
+  function addMerch() {
+    const other = PLANNING_STATES.find((s) => s.code !== effectivePlayState);
+    setMerchSales((prev) => [
+      ...prev,
+      { id: uid(), state: other?.code ?? "CA", sales: 0, transactions: 0 },
+    ]);
+  }
+
+  function removeMerch(id: string) {
+    setMerchSales((prev) => prev.filter((r) => r.id !== id));
   }
 
   return (
@@ -106,14 +238,52 @@ export function AlreadyCommittedApp() {
         </p>
       </header>
 
+      {committed && (
+        <section className="rounded-xl border border-mint/40 bg-mint/5 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-mint">
+                From Choosing a School
+              </p>
+              <h2 className="font-display mt-2 text-xl text-foam">
+                {committed.schoolName}
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                {committed.conference} · {stateInfo.name}
+                {" · "}
+                {committed.offerBasis === "yearly"
+                  ? `${money(committed.offerAmount)} per year`
+                  : `${money(committed.offerAmount)} total over ${committed.offerYears} years`}
+                {" → "}
+                {money(committed.yearlyNilIncome)} modeled yearly
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-ghost px-3 py-1.5 text-xs"
+              onClick={() => {
+                touchInputs();
+                clearCommittedSchool();
+              }}
+            >
+              Clear school link
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Inputs */}
       <section className="panel grid gap-5 p-5 sm:grid-cols-3 sm:p-6">
         <label className="block text-sm text-muted">
           State where you play
           <select
             className="input-field mt-2"
-            value={playState}
-            onChange={(e) => setPlayState(e.target.value)}
+            value={effectivePlayState}
+            onChange={(e) => {
+              touchInputs();
+              setPlayState(e.target.value);
+              setManual(true);
+            }}
           >
             {PLANNING_STATES.map((s) => (
               <option key={s.code} value={s.code}>
@@ -130,16 +300,24 @@ export function AlreadyCommittedApp() {
             min={0}
             step={5000}
             className="input-field mt-2"
-            value={nilIncome}
-            onChange={(e) => setNilIncome(Math.max(0, Number(e.target.value) || 0))}
+            value={effectiveNilIncome}
+            onChange={(e) => {
+              touchInputs();
+              setNilIncome(Math.max(0, Number(e.target.value) || 0));
+              setManual(true);
+            }}
           />
         </label>
         <label className="block text-sm text-muted">
           Filing status
           <select
             className="input-field mt-2"
-            value={filingStatus}
-            onChange={(e) => setFilingStatus(e.target.value as FilingStatus)}
+            value={effectiveFilingStatus}
+            onChange={(e) => {
+              touchInputs();
+              setFilingStatus(e.target.value as FilingStatus);
+              setManual(true);
+            }}
           >
             <option value="single">Single</option>
             <option value="mfj">Married filing jointly</option>
@@ -148,56 +326,299 @@ export function AlreadyCommittedApp() {
 
         <div className="sm:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-display text-lg text-foam">Away games and deals in other states</h2>
+            <h2 className="font-display text-lg text-foam">
+              Multi-state NIL deals (sourcing)
+            </h2>
             <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={addAppearance}>
-              Add a state
+              Add a deal / state
             </button>
           </div>
           <p className="mt-1 text-xs text-muted">
-            Add the states where you earned NIL income outside your home state (for
-            example, a deal filmed in another state or an appearance there). Amounts
-            are part of the NIL income above.
+            Tag how the money was earned and where. Appearance and social/ads can
+            drive nonresident income tax. Licensing usually follows residence.
+            Merch profit is income-taxed at home—use the merch checklist for
+            sales-tax nexus. Amounts are part of the NIL income above.
           </p>
           {appearances.length > 0 && (
-            <ul className="mt-3 space-y-2">
-              {appearances.map((a) => (
-                <li key={a.id} className="flex flex-wrap items-center gap-3">
-                  <select
-                    className="input-field max-w-xs"
-                    value={a.state}
-                    onChange={(e) => updateAppearance(a.id, { state: e.target.value })}
-                    aria-label="Appearance state"
+            <ul className="mt-3 space-y-3">
+              {appearances.map((a) => {
+                const activity = a.activity ?? "appearance";
+                return (
+                  <li
+                    key={a.id}
+                    className="space-y-2 rounded-xl border border-line/60 p-3"
                   >
-                    {PLANNING_STATES.filter((s) => s.code !== playState).map((s) => (
-                      <option key={s.code} value={s.code}>
-                        {s.name}
-                        {s.hasIncomeTax ? "" : " (no income tax)"}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    min={0}
-                    step={500}
-                    className="input-field max-w-[12rem]"
-                    value={a.amount}
-                    onChange={(e) =>
-                      updateAppearance(a.id, { amount: Math.max(0, Number(e.target.value) || 0) })
-                    }
-                    aria-label="Income sourced to this state"
-                  />
-                  <button
-                    type="button"
-                    className="text-xs text-muted underline underline-offset-2 hover:text-coral"
-                    onClick={() => removeAppearance(a.id)}
-                  >
-                    Remove
-                  </button>
-                </li>
-              ))}
+                    <div className="flex flex-wrap items-center gap-3">
+                      <select
+                        className="input-field max-w-xs"
+                        value={activity}
+                        onChange={(e) =>
+                          updateAppearance(a.id, {
+                            activity: e.target.value as NilIncomeActivity,
+                          })
+                        }
+                        aria-label="Income activity type"
+                      >
+                        {NIL_INCOME_ACTIVITIES.map((act) => (
+                          <option key={act} value={act}>
+                            {ACTIVITY_LABEL[act]}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="input-field max-w-xs"
+                        value={a.state}
+                        onChange={(e) =>
+                          updateAppearance(a.id, { state: e.target.value })
+                        }
+                        aria-label="Source state"
+                      >
+                        {PLANNING_STATES.filter(
+                          (s) => s.code !== effectivePlayState,
+                        ).map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.name}
+                            {s.hasIncomeTax ? "" : " (no income tax)"}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        step={500}
+                        className="input-field max-w-[12rem]"
+                        value={a.amount}
+                        onChange={(e) =>
+                          updateAppearance(a.id, {
+                            amount: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        aria-label="Income sourced to this state"
+                      />
+                      <button
+                        type="button"
+                        className="text-xs text-muted underline underline-offset-2 hover:text-coral"
+                        onClick={() => removeAppearance(a.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-muted">
+                      {ACTIVITY_SOURCING_NOTE[activity]}
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
+
+        <div className="sm:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-lg text-foam">
+              Merchandise sales-tax calculator
+            </h2>
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={addMerch}>
+              Add customer state
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            Enter destination-state sales. We estimate sales tax with Tax
+            Foundation combined state + average local rates ({SALES_TAX_RATES_AS_OF}
+            ) and flag educational nexus near {money(COMMON_NEXUS_SALES)} sales
+            and/or {COMMON_NEXUS_TRANSACTIONS} transactions. Marketplace
+            facilitators may already collect—confirm before remitting.
+          </p>
+          {merchSales.length > 0 && (
+            <ul className="mt-3 space-y-3">
+              {merchSales.map((r) => {
+                const est = merchTaxById.get(r.id);
+                const flagged = est?.flagged ?? false;
+                return (
+                  <li
+                    key={r.id}
+                    className="space-y-2 rounded-xl border border-line/60 p-3"
+                  >
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="block min-w-[10rem] flex-1 text-xs text-muted">
+                        Customer state
+                        <select
+                          className="input-field mt-1"
+                          value={r.state}
+                          onChange={(e) =>
+                            updateMerch(r.id, { state: e.target.value })
+                          }
+                        >
+                          {PLANNING_STATES.map((s) => (
+                            <option key={s.code} value={s.code}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block w-[10rem] text-xs text-muted">
+                        Sales into state ($)
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          className="input-field mt-1"
+                          value={r.sales ? String(r.sales) : ""}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, "");
+                            updateMerch(r.id, {
+                              sales: raw === "" ? 0 : Number(raw),
+                            });
+                          }}
+                        />
+                      </label>
+                      <label className="block w-[9rem] text-xs text-muted">
+                        # of transactions
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          className="input-field mt-1"
+                          value={r.transactions ? String(r.transactions) : ""}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, "");
+                            updateMerch(r.id, {
+                              transactions: raw === "" ? 0 : Number(raw),
+                            });
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="mb-2 text-xs text-muted underline underline-offset-2 hover:text-coral"
+                        onClick={() => removeMerch(r.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                      <span className="text-muted">
+                        Avg combined rate:{" "}
+                        <span className="text-foam">
+                          {est ? pct(est.rate, 2) : "—"}
+                        </span>
+                      </span>
+                      <span className="text-muted">
+                        Est. sales tax:{" "}
+                        <span className="font-semibold text-foam">
+                          {money(est?.estimatedTax ?? 0)}
+                        </span>
+                      </span>
+                      {flagged ? (
+                        <span className="rounded bg-sun/15 px-1.5 py-0.5 text-[10px] font-semibold text-sun">
+                          Possible nexus — you may need to collect
+                        </span>
+                      ) : r.sales > 0 || r.transactions > 0 ? (
+                        <span className="text-muted">
+                          Under common nexus thresholds
+                        </span>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {merchTax.rows.length > 0 && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-line p-3">
+                <p className="text-[11px] uppercase tracking-wider text-muted">
+                  Est. sales tax on all entered sales
+                </p>
+                <p className="mt-1 font-display text-xl text-foam">
+                  {money(merchTax.estimatedTaxAll)}
+                </p>
+                <p className="mt-1 text-[11px] text-muted">
+                  If you collected in every destination state listed (before
+                  marketplace rules).
+                </p>
+              </div>
+              <div className="rounded-xl border border-line p-3">
+                <p className="text-[11px] uppercase tracking-wider text-muted">
+                  Est. tax where nexus is flagged
+                </p>
+                <p className="mt-1 font-display text-xl text-foam">
+                  {money(merchTax.estimatedTaxIfNexus)}
+                </p>
+                <p className="mt-1 text-[11px] text-muted">
+                  {merchTax.flaggedCount === 0
+                    ? "No states over the common threshold yet."
+                    : `${merchTax.flaggedCount} state${merchTax.flaggedCount === 1 ? "" : "s"} over ~${money(COMMON_NEXUS_SALES)} / ${COMMON_NEXUS_TRANSACTIONS} txns.`}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Nexus explainer */}
+      <section className="panel space-y-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-display text-xl text-foam">
+            Nexus &amp; multi-state NIL (class notes)
+          </h2>
+          <p className="mt-1 text-xs text-muted">
+            What your teacher is pointing at: residence taxes almost everything;
+            other states tax income sourced there; selling product can create
+            sales-tax collection duties. This page is a planning map, not advice.
+          </p>
+        </div>
+        <ul className="grid gap-3 md:grid-cols-2">
+          <li className="rounded-xl border border-line p-4 text-sm text-muted">
+            <p className="text-xs uppercase tracking-wider text-muted">
+              Appearances / shoots
+            </p>
+            <p className="mt-2 text-foam">
+              Usually sourced where you physically showed up. Can create a
+              nonresident income-tax return in that state.
+            </p>
+          </li>
+          <li className="rounded-xl border border-line p-4 text-sm text-muted">
+            <p className="text-xs uppercase tracking-wider text-muted">
+              Social media / ads
+            </p>
+            <p className="mt-2 text-foam">
+              Often sourced where you filmed or created the content. Tag those
+              deals and the state above so the estimate can follow.
+            </p>
+          </li>
+          <li className="rounded-xl border border-line p-4 text-sm text-muted">
+            <p className="text-xs uppercase tracking-wider text-muted">
+              Pure licensing
+            </p>
+            <p className="mt-2 text-foam">
+              Many states follow residence for name/likeness royalties. We do not
+              add nonresident income tax for licensing rows.
+            </p>
+          </li>
+          <li className="rounded-xl border border-line p-4 text-sm text-muted">
+            <p className="text-xs uppercase tracking-wider text-muted">
+              Selling merch
+            </p>
+            <p className="mt-2 text-foam">
+              Profit is usually income-taxed at home. Sales into other states can
+              create sales-tax economic nexus once you cross that state&apos;s
+              threshold (often ~{money(COMMON_NEXUS_SALES)} or{" "}
+              {COMMON_NEXUS_TRANSACTIONS} transactions—varies).
+            </p>
+            {merchTax.flaggedCount > 0 && (
+              <p className="mt-2 text-xs text-sun">
+                Flagged nexus:{" "}
+                {merchTax.rows
+                  .filter((f) => f.flagged)
+                  .map((f) => f.state)
+                  .join(", ")}
+                . Est. sales tax in those states:{" "}
+                {money(merchTax.estimatedTaxIfNexus)}.
+              </p>
+            )}
+          </li>
+        </ul>
       </section>
 
       {/* Which returns */}
@@ -244,7 +665,7 @@ export function AlreadyCommittedApp() {
                     </span>
                     <span className="block text-xs text-muted">
                       {row.hasIncomeTax
-                        ? `Nonresident return likely. Rough tax on the gross amount here: ${money(row.estimate)} (before business costs and any salary split).`
+                        ? `Nonresident return likely. Rough tax on the gross amount here: ${money(row.estimate)} (before business costs).`
                         : "No individual income tax here, so no nonresident income-tax return is expected."}
                     </span>
                   </li>
@@ -255,13 +676,12 @@ export function AlreadyCommittedApp() {
         </ul>
         {outOfState.length > 0 && (
           <p className="text-sm text-muted">
-            In the calculator, away-state income lowers the recommended structure&apos;s
-            year-1 after-tax cash by{" "}
+            Away-state income lowers the recommended structure&apos;s year-1 after-tax
+            cash by{" "}
             <span className={awayImpact > 0 ? "text-coral" : "text-mint"}>
               {money(Math.abs(awayImpact))}
             </span>{" "}
-            compared with keeping it all in {stateInfo.name}. That figure taxes only the
-            business-profit share of the away income, not any salary. It also does not
+            compared with keeping it all in {stateInfo.name}. The calculator does not
             model a credit for taxes paid to other states. Confirm the nonresident
             figures with a tax professional before you rely on them.
           </p>
@@ -371,11 +791,11 @@ export function AlreadyCommittedApp() {
         <div>
           <h2 className="font-display text-xl text-foam">{stateInfo.name} NIL law</h2>
           <p className="mt-1 text-xs text-muted">
-            Status: {nilStatusShort(nilLawFor(playState))}. Disclosure, agent, and
+            Status: {nilStatusShort(nilLawFor(effectivePlayState))}. Disclosure, agent, and
             school-pay rules that apply to your deals. As of {NIL_LAWS_AS_OF}.
           </p>
         </div>
-        <NilLawCard code={playState} />
+        <NilLawCard code={effectivePlayState} />
       </section>
 
       {/* Checklist */}
@@ -403,7 +823,8 @@ export function AlreadyCommittedApp() {
             stateInfo.hasIncomeTax
               ? `Make ${stateInfo.name} estimated payments on your state's schedule.`
               : `No ${stateInfo.name} estimated payments are needed for wage income.`,
-            "Log each appearance or deal: date, location, payer, and gross amount (this sources your income to the right state).",
+            "Log each deal: date, location, activity type (appearance, social/ads, licensing, merch), payer, and gross amount.",
+            "If you sell merch, track destination-state sales and transaction counts for sales-tax nexus.",
           ]}
         />
         <ChecklistGroup
@@ -413,8 +834,13 @@ export function AlreadyCommittedApp() {
               ? `File your ${stateInfo.name} resident return.`
               : `No ${stateInfo.name} income-tax return for wages. Check for any local or other filings.`,
             ...(nonresidentRows.some((r) => r.hasIncomeTax)
-              ? ["File nonresident returns in each state listed above that has an income tax."]
-              : ["Check whether any state where you earned income requires a return."]),
+              ? ["File nonresident returns in each state with service income (appearances / social-ads) and an income tax."]
+              : ["Check whether any state where you performed services requires a return."]),
+            ...(merchTax.flaggedCount > 0
+              ? [
+                  `Review sales-tax registration / remittance in flagged merch states (est. ${money(merchTax.estimatedTaxIfNexus)} using average rates—or ask whether a marketplace facilitator already collects).`,
+                ]
+              : []),
             "Keep a copy of every 1099 and NIL contract. Use them for your federal and state returns.",
             "If you formed an LLC or corporation, file its own return (for example, Form 1065, 1120-S, or 1120).",
           ]}

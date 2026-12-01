@@ -132,6 +132,29 @@ export default function DisclosurePage() {
             both pages on the existing tax engine. Where sources disagree, the
             page says so.
           </li>
+          <li>
+            <strong className="text-foam">Excel + accuracy check (Dec 1):</strong>{" "}
+            Excel download now includes goals, multi-year projection, out-of-state
+            appearances, state corporate tax, retained earnings, and a State &amp;
+            NIL Law tab. State tax brackets were re-checked against the Tax
+            Foundation Jan. 1, 2026 table; Arkansas school-pay tax note and the
+            S. 4668 House status were tightened.
+          </li>
+          <li>
+            <strong className="text-foam">School offer comparison (Dec 1):</strong>{" "}
+            Choosing a School now lets you check schools inside a selected state,
+            enter each school&apos;s NIL offer as yearly or total package money,
+            set filing status per school, and rank every school separately by
+            year-1 after-tax cash. Commit carries that school into Already
+            Committed planning.
+          </li>
+          <li>
+            <strong className="text-foam">Nexus &amp; multi-state NIL (Dec 1):</strong>{" "}
+            Away-state deals can be tagged as appearance, social/ads, licensing, or
+            merch. Only service rows drive nonresident income tax. A merch sales-tax
+            nexus checklist flags common thresholds. Primer and Already Committed
+            explain sourcing vs sales-tax nexus for class.
+          </li>
         </ol>
       </Section>
 
@@ -155,6 +178,9 @@ export default function DisclosurePage() {
               "Dec 1 update (hybrid): human selected the four improvement areas and asked for a change list; AI wrote the code and retrieved TY2026 IRS figures; the group still needs to check the figures against the IRS sources.",
               "Dec 1 state tax pass (hybrid): human chose the state-tax ideas; AI pulled the 2026 state tables from Tax Foundation and wrote the data and engine changes. Notes marked not modeled are limits, not verified features; the group should check state figures before relying on them.",
               "Dec 1 school and NIL law pages (hybrid): human chose the layout, the sample-deal comparison, and the post-decision checklist; AI parsed the Division I school list and wrote the NIL-law summaries. NIL-law entries are secondary summaries and some are marked as conflicting; check your state's statute before relying on them.",
+              "Dec 1 Excel + accuracy check (hybrid): human asked that planner changes flow into Excel and that state tax / NIL rules be re-checked; AI updated the workbook and re-verified Tax Foundation brackets.",
+              "Dec 1 school offer comparison (hybrid): human chose per-school yearly/total offers, per-school filing status, after-tax ranking, separate rows for equal offers, and commit into Already Committed; AI built the UI and ranking math.",
+              "Dec 1 nexus & multi-state NIL (hybrid): human asked about merch nexus and multi-state social/ads after class; AI added activity tags, merch checklist, and primer/Already Committed explainers. Sales-tax flags use common educational thresholds only.",
               "README / submission packaging shaped for instructor evaluation.",
             ]}
           />

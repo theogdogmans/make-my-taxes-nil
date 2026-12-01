@@ -71,18 +71,42 @@ export interface GoalProfile {
   priority: GoalPriority;
 }
 
+/**
+ * How the athlete earned the away-state dollars. Used for sourcing tips and to
+ * decide whether nonresident income tax is modeled.
+ */
+export type NilIncomeActivity =
+  | "appearance"
+  | "social_ads"
+  | "licensing"
+  | "merchandise";
+
 export interface OutOfStateAppearance {
   id: string;
   /** Two-letter state code where the appearance or deal income is sourced */
   state: string;
   /** Gross NIL income sourced to that state */
   amount: number;
+  /** Defaults to appearance when omitted (older saved plans). */
+  activity?: NilIncomeActivity;
+}
+
+/** Destination-state merchandise sales for educational sales-tax nexus flags. */
+export interface MerchStateSales {
+  id: string;
+  state: string;
+  /** Gross merch sales shipped/sold into that state */
+  sales: number;
+  /** Number of separate transactions into that state */
+  transactions: number;
 }
 
 export interface NilRules {
   /** Athletics is a listed SSTB under §199A, so QBI phases out at higher income. */
   athleteSstb: boolean;
   outOfStateAppearances: OutOfStateAppearance[];
+  /** Optional merch sales by customer state (sales-tax nexus checklist, not income tax). */
+  merchSalesByState?: MerchStateSales[];
 }
 
 export interface ProjectionYear {

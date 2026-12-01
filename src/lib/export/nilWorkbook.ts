@@ -2,7 +2,24 @@ import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
 import type { ComparisonResult, ViewMode } from "@/lib/types";
 import { ENTITY_LABELS } from "@/lib/tax/constants";
-import { getState } from "@/lib/tax/state";
+import { getState, STATE_DATA_AS_OF } from "@/lib/tax/state";
+import {
+  FEDERAL_NIL_BILL,
+  NIL_LAWS_AS_OF,
+  SCHOOL_PAY_LABEL,
+  STATUS_LABEL,
+  getStateNilLaw,
+} from "@/lib/nil/state-nil-laws";
+import { nilStatusShort } from "@/lib/nil/planning";
+import {
+  ACTIVITY_LABEL,
+  COMMON_NEXUS_SALES,
+  COMMON_NEXUS_TRANSACTIONS,
+} from "@/lib/nil/sourcing";
+import {
+  estimateMerchSalesTax,
+  SALES_TAX_RATES_AS_OF,
+} from "@/lib/nil/sales-tax";
 
 /** Brand palette (ARGB for ExcelJS) */
 const C = {
@@ -73,10 +90,11 @@ function mergeTitle(
   ws.getRow(row).height = opts?.size && opts.size > 18 ? 36 : 28;
 }
 
-export async function downloadNilWorkbook(
+/** Builds the workbook that matches the live planner (including goals, NIL rules, projection, and state/NIL law). */
+export async function buildNilWorkbook(
   comparison: ComparisonResult,
   mode: ViewMode,
-) {
+): Promise<ExcelJS.Workbook> {
   const {
     profile,
     results,
@@ -84,17 +102,33 @@ export async function downloadNilWorkbook(
     recommendationReasons,
     planningTips,
     warnings,
+    goals,
+    nilRules,
+    projection,
+    cumulativeAfterTaxCash,
+    cumulativeWealth,
+    goalFit,
   } = comparison;
   const state = getState(profile.taxResidencyState);
+  const nilLaw = getStateNilLaw(profile.taxResidencyState);
   const rec = results.find((r) => r.entity === recommended)!;
   const gross = profile.incomes.reduce((s, i) => s + i.amount, 0);
   const expenseTotal = profile.expenses.reduce((s, e) => s + e.amount, 0);
   const ranked = [...results].sort((a, b) => b.afterTaxCash - a.afterTaxCash);
+  const outOfState = nilRules.outOfStateAppearances.filter(
+    (a) => a.state && a.amount > 0 && a.state !== profile.taxResidencyState,
+  );
   const today = new Date().toLocaleDateString("en-US", {
     year: "numeric",
     month: "long",
     day: "numeric",
   });
+  const priorityLabel =
+    goals.priority === "cash_now"
+      ? "Cash now (year 1)"
+      : goals.priority === "long_term"
+        ? "Long-term wealth"
+        : "Balanced";
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "NIL - Make My Taxes NIL";
@@ -418,10 +452,14 @@ export async function downloadNilWorkbook(
     ws.mergeCells(nextRow, 1, nextRow, 5);
 
     const moves = [
-      `1. Confirm tax home state (${state.name}). Residency can change your bill.`,
+      `1. Confirm tax home state (${state.name}). Residency can change your bill.` +
+        (nilLaw ? ` State NIL law status: ${nilStatusShort(nilLaw)}.` : ""),
       "2. Open a bank account just for NIL deposits - keep school life separate.",
       "3. Put quarterly estimated-tax reminders on your calendar (brands rarely withhold).",
-      "4. Sit with a CPA/EA before you form an LLC or S-corp - this sheet is a planning map, not a filing.",
+      outOfState.length
+        ? `4. Track where each deal was earned (${outOfState.map((a) => a.state).join(", ")} in this plan) - you may owe nonresident returns there.`
+        : "4. Track where each deal was earned if you leave your home state for appearances.",
+      "5. Sit with a CPA/EA before you form an LLC or S-corp - this sheet is a planning map, not a filing.",
     ];
     moves.forEach((m, i) => {
       const row = nextRow + 1 + i;
@@ -505,13 +543,23 @@ export async function downloadNilWorkbook(
         fmt: '"$"#,##0',
       },
       {
-        label: "Corporate tax (21%)",
+        label: "Corporate tax (fed + state)",
         get: (i) => moneyNum(results[i].corporateTax),
+        fmt: '"$"#,##0',
+      },
+      {
+        label: "  of which state corporate tax",
+        get: (i) => moneyNum(results[i].stateCorporateTax),
         fmt: '"$"#,##0',
       },
       {
         label: "Dividends / distributions",
         get: (i) => moneyNum(results[i].dividends),
+        fmt: '"$"#,##0',
+      },
+      {
+        label: "Retained earnings (year 1)",
+        get: (i) => moneyNum(results[i].retainedEarnings),
         fmt: '"$"#,##0',
       },
       {
@@ -531,7 +579,7 @@ export async function downloadNilWorkbook(
       },
       { label: "NIIT", get: (i) => moneyNum(results[i].niit), fmt: '"$"#,##0' },
       {
-        label: "State income tax",
+        label: "State income tax (NIL-attributable)",
         get: (i) => moneyNum(results[i].stateIncomeTax),
         fmt: '"$"#,##0',
       },
@@ -657,10 +705,12 @@ export async function downloadNilWorkbook(
         ["SE tax", moneyNum(r.selfEmploymentTax)],
         ["Employer FICA", moneyNum(r.employerPayrollTax)],
         ["Employee FICA", moneyNum(r.employeePayrollTax)],
-        ["Corporate tax", moneyNum(r.corporateTax)],
+        ["Corporate tax (fed + state)", moneyNum(r.corporateTax)],
+        ["State corporate tax", moneyNum(r.stateCorporateTax)],
         ["QBI deduction", moneyNum(r.qbiDeduction)],
         ["Federal income tax", moneyNum(r.federalIncomeTax)],
-        ["State income tax", moneyNum(r.stateIncomeTax)],
+        ["State income tax (NIL-attributable)", moneyNum(r.stateIncomeTax)],
+        ["Retained earnings", moneyNum(r.retainedEarnings)],
         ["Total tax (NIL-focused)", moneyNum(r.totalTax)],
         ["After-tax cash", moneyNum(r.afterTaxCash)],
         ["Effective rate", r.effectiveRate],
@@ -746,6 +796,41 @@ export async function downloadNilWorkbook(
         profile.salaryPercentByEntity?.c_corp ?? "-",
       ],
       ["Depreciation method", profile.depreciationMethod],
+      ["Year-1 cash need", moneyNum(goals.shortTermCashNeed)],
+      ["Planning horizon (years)", goals.horizonYears],
+      ["Optimize for", priorityLabel],
+      [
+        "Athletics treated as SSTB (§199A)",
+        nilRules.athleteSstb ? "Yes" : "No",
+      ],
+      [
+        "Multi-state NIL deals",
+        outOfState.length
+          ? outOfState
+              .map(
+                (a) =>
+                  `${a.state} ${ACTIVITY_LABEL[a.activity ?? "appearance"]} ${moneyNum(a.amount)}`,
+              )
+              .join("; ")
+          : "None",
+      ],
+      [
+        "Merch sales tax / nexus",
+        (() => {
+          const merchTax = estimateMerchSalesTax(nilRules.merchSalesByState ?? []);
+          if (!merchTax.rows.length) return "None entered";
+          const flagged = merchTax.rows.filter((f) => f.flagged);
+          const flagPart = flagged.length
+            ? flagged
+                .map(
+                  (f) =>
+                    `${f.state} (sales ${moneyNum(f.sales)}, txns ${f.transactions}, est. tax ${moneyNum(f.estimatedTax)})`,
+                )
+                .join("; ")
+            : "none flagged";
+          return `Est. tax all ${moneyNum(merchTax.estimatedTaxAll)}; nexus-flagged ${moneyNum(merchTax.estimatedTaxIfNexus)}; ${flagPart}`;
+        })(),
+      ],
       ["Scenario", profile.scenarioId ?? "custom"],
       ["Variant", profile.scenarioVariant ?? "-"],
     ];
@@ -900,7 +985,327 @@ export async function downloadNilWorkbook(
     }
   }
 
-  // ─── 6. Recommendations ───────────────────────────────────
+  // ─── 6. Multi-year projection ──────────────────────────────
+  {
+    const ws = wb.addWorksheet("Multi-Year", {
+      views: [{ showGridLines: false }],
+      properties: { tabColor: { argb: "FF6B8AE6" } },
+    });
+    setColWidths(ws, [22, 16, 16, 16, 16]);
+
+    mergeTitle(ws, 1, 5, `Multi-year projection (${goals.horizonYears} years)`, {
+      fill: C.ink,
+      color: C.foam,
+      size: 18,
+    });
+    ws.getRow(1).height = 34;
+
+    ws.mergeCells("A2:E2");
+    ws.getCell("A2").value =
+      `Same deal flow each year. Optimize for: ${priorityLabel}. Year-1 cash need: $${moneyNum(goals.shortTermCashNeed).toLocaleString("en-US")}.`;
+    ws.getCell("A2").font = {
+      name: "Calibri",
+      size: 10,
+      italic: true,
+      color: { argb: "FF4A5C55" },
+    };
+    ws.getCell("A2").fill = styleFill(C.soft);
+
+    const headers = ["Year / total", ...results.map((r) => r.label)];
+    headers.forEach((h, i) => {
+      const cell = ws.getCell(4, i + 1);
+      cell.value = h;
+      cell.font = {
+        name: "Calibri",
+        bold: true,
+        size: 10,
+        color: { argb: C.foam },
+      };
+      cell.fill = styleFill(C.ink);
+      cell.border = thinBorder();
+    });
+
+    projection.forEach((yr, yi) => {
+      const row = 5 + yi;
+      ws.getCell(row, 1).value =
+        `${yr.year} · plan year ${yi + 1}${yr.usesProxyTables ? " (proxy tables)" : ""}`;
+      results.forEach((r, i) => {
+        const cell = ws.getCell(row, i + 2);
+        cell.value = moneyNum(yr.afterTaxCash[r.entity]);
+        cell.numFmt = '"$"#,##0';
+        cell.fill = styleFill(yi % 2 ? C.rowAlt : C.white);
+        cell.border = thinBorder();
+        if (r.entity === recommended) {
+          cell.font = { name: "Calibri", bold: true, color: { argb: C.mintDeep } };
+        }
+      });
+      ws.getCell(row, 1).fill = styleFill(yi % 2 ? C.rowAlt : C.white);
+      ws.getCell(row, 1).border = thinBorder();
+    });
+
+    const cashRow = 5 + projection.length + 1;
+    ws.getCell(cashRow, 1).value = "Cumulative after-tax cash";
+    ws.getCell(cashRow, 1).font = { bold: true };
+    results.forEach((r, i) => {
+      const cell = ws.getCell(cashRow, i + 2);
+      cell.value = moneyNum(cumulativeAfterTaxCash[r.entity]);
+      cell.numFmt = '"$"#,##0';
+      cell.font = { bold: true };
+      cell.fill = styleFill(C.soft);
+      cell.border = thinBorder();
+    });
+    ws.getCell(cashRow, 1).fill = styleFill(C.soft);
+    ws.getCell(cashRow, 1).border = thinBorder();
+
+    const wealthRow = cashRow + 1;
+    ws.getCell(wealthRow, 1).value = "Cumulative wealth (cash + retained)";
+    ws.getCell(wealthRow, 1).font = { bold: true };
+    results.forEach((r, i) => {
+      const cell = ws.getCell(wealthRow, i + 2);
+      cell.value = moneyNum(cumulativeWealth[r.entity]);
+      cell.numFmt = '"$"#,##0';
+      cell.font = { bold: true };
+      cell.fill = styleFill(C.mint);
+      cell.border = thinBorder();
+    });
+    ws.getCell(wealthRow, 1).fill = styleFill(C.mint);
+    ws.getCell(wealthRow, 1).border = thinBorder();
+
+    const fitRow = wealthRow + 2;
+    ws.getCell(fitRow, 1).value = "Year-1 cash need coverage";
+    ws.getCell(fitRow, 1).font = {
+      name: "Calibri",
+      bold: true,
+      size: 12,
+      color: { argb: C.foam },
+    };
+    ws.getCell(fitRow, 1).fill = styleFill(C.ink);
+    ws.mergeCells(fitRow, 1, fitRow, 5);
+    results.forEach((r, i) => {
+      const row = fitRow + 1 + i;
+      const covers = goalFit.entitiesMeetingNeed.includes(r.entity);
+      ws.getCell(row, 1).value = r.label;
+      ws.getCell(row, 2).value = moneyNum(goalFit.yearOneCoverage[r.entity]);
+      ws.getCell(row, 2).numFmt = '"$"#,##0';
+      ws.getCell(row, 3).value =
+        goals.shortTermCashNeed <= 0
+          ? "No cash need set"
+          : covers
+            ? "Covers need"
+            : "Short of need";
+      ws.getCell(row, 3).font = {
+        color: { argb: covers || goals.shortTermCashNeed <= 0 ? C.mintDeep : C.coral },
+        bold: true,
+      };
+    });
+  }
+
+  // ─── 7. State tax & NIL law ────────────────────────────────
+  {
+    const ws = wb.addWorksheet("State & NIL Law", {
+      views: [{ showGridLines: false }],
+      properties: { tabColor: { argb: "FF2A9D8F" } },
+    });
+    setColWidths(ws, [34, 56]);
+
+    mergeTitle(ws, 1, 2, `State tax & NIL law - ${state.name}`, {
+      fill: C.ink,
+      color: C.foam,
+      size: 18,
+    });
+    ws.getRow(1).height = 34;
+
+    const taxRows: [string, string][] = [
+      ["Tax residency", `${state.name} (${state.code})`],
+      ["Individual tax structure", state.structureLabel],
+      [
+        "Top individual rate",
+        state.hasIncomeTax
+          ? `${(state.individualRate * 100).toFixed(2)}%`
+          : "No wage income tax",
+      ],
+      [
+        "Standard deduction (single / married)",
+        `$${moneyNum(state.deductionSingle).toLocaleString("en-US")} / $${moneyNum(state.deductionMarried).toLocaleString("en-US")}`,
+      ],
+      [
+        "Local income tax (statewide avg)",
+        state.localAvgPctOfAgi > 0
+          ? `${state.localAvgPctOfAgi}% of AGI`
+          : "None modeled",
+      ],
+      [
+        "Corporate income tax (top)",
+        state.corporateTopRate > 0
+          ? `${(state.corporateTopRate * 100).toFixed(2)}%`
+          : "None / not a corporate income tax state",
+      ],
+      ["Corporate note", state.corporateNote || "—"],
+      ["Business tax not modeled", state.entityTaxNote || "—"],
+      ["Taxes nonresident NIL income", state.taxesNonresidentIncome ? "Yes" : "No"],
+      ["State tax notes", state.notes],
+      ["State tax data as of", STATE_DATA_AS_OF],
+      ["State tax source", state.sourceUrl],
+    ];
+
+    let row = 3;
+    ws.getCell(row, 1).value = "State income & business tax";
+    ws.getCell(row, 1).font = {
+      name: "Calibri",
+      bold: true,
+      size: 12,
+      color: { argb: C.foam },
+    };
+    ws.getCell(row, 1).fill = styleFill(C.ink);
+    ws.mergeCells(row, 1, row, 2);
+    row += 1;
+    taxRows.forEach(([k, v], i) => {
+      ws.getCell(row, 1).value = k;
+      ws.getCell(row, 1).font = {
+        name: "Calibri",
+        size: 10,
+        color: { argb: C.muted },
+      };
+      ws.getCell(row, 2).value = v;
+      ws.getCell(row, 2).alignment = { wrapText: true };
+      ws.getCell(row, 1).fill = styleFill(i % 2 ? C.rowAlt : C.white);
+      ws.getCell(row, 2).fill = styleFill(i % 2 ? C.rowAlt : C.white);
+      ws.getRow(row).height = v.length > 80 ? 48 : 22;
+      row += 1;
+    });
+
+    row += 1;
+    ws.getCell(row, 1).value = "State NIL law";
+    ws.getCell(row, 1).font = {
+      name: "Calibri",
+      bold: true,
+      size: 12,
+      color: { argb: C.foam },
+    };
+    ws.getCell(row, 1).fill = styleFill(C.ink);
+    ws.mergeCells(row, 1, row, 2);
+    row += 1;
+
+    const lawRows: [string, string][] = nilLaw
+      ? [
+          ["Status", STATUS_LABEL[nilLaw.status]],
+          ["School pay", SCHOOL_PAY_LABEL[nilLaw.schoolPay]],
+          ["Citation", nilLaw.citation || "—"],
+          ["Summary", nilLaw.summary],
+          [
+            "Verification",
+            nilLaw.verification === "primary"
+              ? "Checked against the legislature or official text"
+              : nilLaw.verification === "cross_checked"
+                ? "Two trackers agree"
+                : `Sources disagree${nilLaw.conflictNote ? `: ${nilLaw.conflictNote}` : ""}`,
+          ],
+          ["Tax note (not modeled)", nilLaw.taxNote || "—"],
+          ["NIL law summaries as of", NIL_LAWS_AS_OF],
+        ]
+      : [["Status", "No NIL law summary for this state"]];
+
+    lawRows.forEach(([k, v], i) => {
+      ws.getCell(row, 1).value = k;
+      ws.getCell(row, 1).font = {
+        name: "Calibri",
+        size: 10,
+        color: { argb: C.muted },
+      };
+      ws.getCell(row, 2).value = v;
+      ws.getCell(row, 2).alignment = { wrapText: true };
+      ws.getCell(row, 1).fill = styleFill(i % 2 ? C.soft : C.white);
+      ws.getCell(row, 2).fill = styleFill(i % 2 ? C.soft : C.white);
+      ws.getRow(row).height = v.length > 80 ? 60 : 22;
+      row += 1;
+    });
+
+    row += 1;
+    ws.getCell(row, 1).value = "Federal NIL bill watch";
+    ws.getCell(row, 1).font = {
+      name: "Calibri",
+      bold: true,
+      size: 12,
+      color: { argb: C.ink },
+    };
+    ws.getCell(row, 1).fill = styleFill(C.sun);
+    ws.mergeCells(row, 1, row, 2);
+    row += 1;
+    ws.mergeCells(row, 1, row, 2);
+    ws.getCell(row, 1).value =
+      `${FEDERAL_NIL_BILL.name}. ${FEDERAL_NIL_BILL.status} ${FEDERAL_NIL_BILL.effect}`;
+    ws.getCell(row, 1).alignment = { wrapText: true };
+    ws.getRow(row).height = 56;
+
+    if (outOfState.length) {
+      row += 2;
+      ws.getCell(row, 1).value = "Multi-state NIL deals in this plan";
+      ws.getCell(row, 1).font = {
+        name: "Calibri",
+        bold: true,
+        size: 12,
+        color: { argb: C.foam },
+      };
+      ws.getCell(row, 1).fill = styleFill(C.ink);
+      ws.mergeCells(row, 1, row, 2);
+      row += 1;
+      outOfState.forEach((a, i) => {
+        const other = getState(a.state);
+        const activity = a.activity ?? "appearance";
+        ws.getCell(row, 1).value =
+          `${other.name} (${a.state}) · ${ACTIVITY_LABEL[activity]}`;
+        ws.getCell(row, 2).value =
+          `$${moneyNum(a.amount).toLocaleString("en-US")} tagged here` +
+          (activity === "appearance" || activity === "social_ads"
+            ? other.taxesNonresidentIncome
+              ? " · nonresident income tax may apply"
+              : " · no wage income tax"
+            : activity === "licensing"
+              ? " · licensing usually follows residence (income tax)"
+              : " · merch: check sales-tax nexus separately");
+        ws.getCell(row, 1).fill = styleFill(i % 2 ? C.rowAlt : C.white);
+        ws.getCell(row, 2).fill = styleFill(i % 2 ? C.rowAlt : C.white);
+        row += 1;
+      });
+    }
+
+    const merchTax = estimateMerchSalesTax(nilRules.merchSalesByState ?? []);
+    if (merchTax.rows.length) {
+      row += 2;
+      ws.getCell(row, 1).value = "Merch sales-tax calculator (educational)";
+      ws.getCell(row, 1).font = {
+        name: "Calibri",
+        bold: true,
+        size: 12,
+        color: { argb: C.foam },
+      };
+      ws.getCell(row, 1).fill = styleFill(C.ink);
+      ws.mergeCells(row, 1, row, 2);
+      row += 1;
+      ws.mergeCells(row, 1, row, 2);
+      ws.getCell(row, 1).value =
+        `Tax Foundation combined state + avg local rates as of ${SALES_TAX_RATES_AS_OF}. Nexus flags use ~$${COMMON_NEXUS_SALES.toLocaleString("en-US")} sales and/or ${COMMON_NEXUS_TRANSACTIONS} transactions. Marketplace facilitators may already collect.`;
+      ws.getCell(row, 1).alignment = { wrapText: true };
+      row += 1;
+      merchTax.rows.forEach((f, i) => {
+        const other = getState(f.state);
+        ws.getCell(row, 1).value = `${other.name} (${f.state})`;
+        ws.getCell(row, 2).value =
+          `Sales $${moneyNum(f.sales).toLocaleString("en-US")} · ${f.transactions} txns · rate ${(f.rate * 100).toFixed(2)}% · est. tax $${moneyNum(f.estimatedTax).toLocaleString("en-US")}${f.flagged ? " · possible nexus" : ""}`;
+        ws.getCell(row, 1).fill = styleFill(i % 2 ? C.rowAlt : C.white);
+        ws.getCell(row, 2).fill = styleFill(i % 2 ? C.rowAlt : C.white);
+        row += 1;
+      });
+      ws.getCell(row, 1).value = "Est. sales tax — all destinations";
+      ws.getCell(row, 2).value = moneyNum(merchTax.estimatedTaxAll);
+      row += 1;
+      ws.getCell(row, 1).value = "Est. sales tax — nexus-flagged only";
+      ws.getCell(row, 2).value = moneyNum(merchTax.estimatedTaxIfNexus);
+      row += 1;
+    }
+  }
+
+  // ─── 8. Recommendations ───────────────────────────────────
   {
     const ws = wb.addWorksheet("Plan & Tips", {
       views: [{ showGridLines: false }],
@@ -916,12 +1321,32 @@ export async function downloadNilWorkbook(
     ws.getRow(1).height = 34;
 
     let row = 3;
+    const goalItems = [
+      `Year-1 cash need: $${moneyNum(goals.shortTermCashNeed).toLocaleString("en-US")}` +
+        (goals.shortTermCashNeed > 0
+          ? goalFit.entitiesMeetingNeed.includes(recommended)
+            ? ` · recommended structure covers it with $${moneyNum(goalFit.yearOneCoverage[recommended]).toLocaleString("en-US")} to spare`
+            : " · recommended structure does not cover it in year 1"
+          : " (none set)"),
+      `Planning horizon: ${goals.horizonYears} year(s); optimize for ${priorityLabel}.`,
+      `Cumulative after-tax cash over the horizon (${ENTITY_LABELS[recommended]}): $${moneyNum(cumulativeAfterTaxCash[recommended]).toLocaleString("en-US")}.`,
+    ];
+    const nilItems = [
+      `Athletics SSTB for §199A: ${nilRules.athleteSstb ? "Yes" : "No"}.`,
+      outOfState.length
+        ? `Multi-state deals: ${outOfState.map((a) => `${a.state} ${ACTIVITY_LABEL[a.activity ?? "appearance"]} $${moneyNum(a.amount).toLocaleString("en-US")}`).join("; ")}.`
+        : "No multi-state deals entered.",
+      `State NIL law (${state.name}): ${nilStatusShort(nilLaw)}.` +
+        (nilLaw?.taxNote ? ` ${nilLaw.taxNote}` : ""),
+    ];
     const blocks: { title: string; color: string; items: string[] }[] = [
       {
         title: `Recommended: ${ENTITY_LABELS[recommended]}`,
         color: C.mint,
         items: recommendationReasons,
       },
+      { title: "Goals & multi-year", color: C.mint, items: goalItems },
+      { title: "NIL rules in this plan", color: C.sun, items: nilItems },
       { title: "Planning tips", color: C.sun, items: planningTips },
       {
         title: "Warnings / limits of the model",
@@ -929,9 +1354,15 @@ export async function downloadNilWorkbook(
         items: warnings,
       },
       {
-        title: "State note",
+        title: "State tax note",
         color: C.muted,
-        items: [state.notes],
+        items: [
+          state.notes,
+          state.entityTaxNote
+            ? `Not modeled: ${state.entityTaxNote}`
+            : "No extra entity-level tax flagged beyond the modeled rates.",
+          `Rules as of ${STATE_DATA_AS_OF}. Details are on the State & NIL Law tab.`,
+        ],
       },
     ];
 
@@ -951,17 +1382,28 @@ export async function downloadNilWorkbook(
         ws.getCell(row, 1).font = { name: "Calibri", size: 11 };
         ws.getCell(row, 1).fill = styleFill(i % 2 ? C.soft : C.white);
         ws.getCell(row, 1).alignment = { wrapText: true, vertical: "top" };
-        ws.getRow(row).height = 36;
+        ws.getRow(row).height = Math.min(72, 28 + Math.floor(item.length / 60) * 12);
         row += 1;
       });
       row += 1;
     }
   }
 
+  return wb;
+}
+
+export async function downloadNilWorkbook(
+  comparison: ComparisonResult,
+  mode: ViewMode,
+) {
+  const wb = await buildNilWorkbook(comparison, mode);
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
   const suffix = mode === "athlete" ? "athlete" : "advisor";
-  saveAs(blob, `NIL-${slug(profile.name)}-${suffix}-${profile.taxYear}.xlsx`);
+  saveAs(
+    blob,
+    `NIL-${slug(comparison.profile.name)}-${suffix}-${comparison.profile.taxYear}.xlsx`,
+  );
 }
