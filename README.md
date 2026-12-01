@@ -4,7 +4,8 @@
 
 NIL is a native Windows program. It opens in its own application window (like Excel), not in a web browser, and it does not run a web server.
 
-Source code branch for the desktop program: **`desktop-shortcut`**
+Source code branch for the desktop program: **`desktop-app`**
+Prebuilt installers: see the [latest release](https://github.com/theogdogmans/make-my-taxes-nil/releases/latest)
 Repository: https://github.com/theogdogmans/make-my-taxes-nil
 
 ---
@@ -20,7 +21,7 @@ Set up the NIL desktop app on this Windows computer and open it for me.
 
 1. Clone the repo into my user folder:
    cd %USERPROFILE%
-   git clone -b desktop-shortcut https://github.com/theogdogmans/make-my-taxes-nil.git
+   git clone -b desktop-app https://github.com/theogdogmans/make-my-taxes-nil.git
    (If GitHub asks me to sign in, help me sign in. The repo is private and my GitHub account must be a collaborator.)
 2. cd make-my-taxes-nil
 3. Install dependencies, including dev tools and the Electron app runtime:
@@ -58,7 +59,7 @@ Use **Command Prompt** (cmd) for the steps below. Windows PowerShell can block `
 
 ```bat
 cd %USERPROFILE%
-git clone -b desktop-shortcut https://github.com/theogdogmans/make-my-taxes-nil.git
+git clone -b desktop-app https://github.com/theogdogmans/make-my-taxes-nil.git
 cd make-my-taxes-nil
 ```
 

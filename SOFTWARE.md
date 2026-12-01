@@ -47,7 +47,7 @@ Tax parameters live in versioned code modules (`src/lib/tax/...`, tax-year data 
 ## Branch policy
 
 - **`master`**: shared line that Vercel deploys. Not changed by desktop packaging work.
-- **`desktop-shortcut`**: desktop program, build scripts, and shortcut tools.
+- **`desktop-app`**: desktop program, build scripts, and shortcut tools.
 - **`josh`**, **`Luke`**: personal working branches.
 
 ## Notes
