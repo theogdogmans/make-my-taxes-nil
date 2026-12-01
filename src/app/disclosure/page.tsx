@@ -19,8 +19,9 @@ export default function DisclosurePage() {
             choice, Starr / Rob / Alex fact patterns).
           </li>
           <li>
-            Researching TY2025 federal brackets, standard deduction, SE tax, SS
-            wage base, QBI thresholds, and simplified state rate tables.
+            Researching TY2025 and TY2026 federal brackets, standard deduction,
+            SE tax, SS wage base, QBI thresholds, §179 and bonus depreciation
+            limits, and simplified state rate tables.
           </li>
           <li>
             Designing and implementing the Next.js web app (tax engine, UI,
@@ -32,6 +33,11 @@ export default function DisclosurePage() {
           <li>
             Drafting educational explanations (primer language, athlete-view
             copy, recommendation narratives).
+          </li>
+          <li>
+            Checking the model against IRS guidance and correcting errors,
+            then adding TY2026 tables, goal-based ranking, a multi-year
+            projection, SSTB treatment, and out-of-state appearance tax.
           </li>
         </ul>
       </Section>
@@ -78,6 +84,32 @@ export default function DisclosurePage() {
             engine → Starr/Rob/Alex presets → landing + planner + primer + this
             disclosure → GitHub publish.
           </li>
+          <li>
+            <strong className="text-foam">Repo access and branch:</strong> User
+            asked whether a GitHub invitation had arrived, then asked for a
+            personal branch. AI checked GitHub, cloned the project, and created
+            a branch named Luke. Nothing on the live site was changed.
+          </li>
+          <li>
+            <strong className="text-foam">Improvement brainstorm:</strong> User
+            asked for improvement ideas and whether instructions were needed.
+            AI reviewed the planner and engine code and listed ideas.
+          </li>
+          <li>
+            <strong className="text-foam">Assignment brief and local install:</strong>{" "}
+            User pasted the assignment brief and asked for local editing. AI
+            installed dependencies and confirmed the build and lint pass.
+          </li>
+          <li>
+            <strong className="text-foam">Full improvement pass (Dec 1):</strong>{" "}
+            User asked for all four improvement areas, done locally on Luke, with
+            a change list. AI pulled the IRS TY2026 figures and §179 rules,
+            found that the 2025 §179 limits and bonus rate in the first draft
+            were wrong, moved tax values into per-year tables, added the goals,
+            NIL rules, and multi-year view, and compared results before and
+            after. Starr and Alex results did not change. Rob Year 1 and Year 2
+            changed because of the corrected §179 and TY2026 rules.
+          </li>
         </ol>
       </Section>
 
@@ -86,7 +118,7 @@ export default function DisclosurePage() {
           <Class
             kind="a) Purely AI generated"
             items={[
-              "Initial tax-constant tables drafted from published IRS figures (then spot-checked).",
+              "Initial tax-constant tables drafted from published IRS figures (then spot-checked). Dec 1 review found the 2025 §179 limits ($1.25M / $3.13M) and 40% bonus rate were outdated; corrected to $2.5M / $4.0M and 100%.",
               "First-pass React/Next.js component structure and CSS theme.",
               "Athlete-view plain-language rewrites of recommendation bullets.",
               "This disclosure page’s first draft structure.",
@@ -98,6 +130,7 @@ export default function DisclosurePage() {
               "Product brand: human concept (“make my taxes NIL”) + AI acronym packaging (Nullify Income Levies).",
               "Tax engine formulas: AI-coded from human case requirements + textbook/entity-choice logic; human directed scenarios and bonus-point goals.",
               "Case presets (Starr / Rob / Alex): AI encoded arithmetic from the PDF; human supplied the source case.",
+              "Dec 1 update (hybrid): human selected the four improvement areas and asked for a change list; AI wrote the code and retrieved TY2026 IRS figures; the group still needs to check the figures against the IRS sources.",
               "README / submission packaging shaped for instructor evaluation.",
             ]}
           />
@@ -124,8 +157,8 @@ export default function DisclosurePage() {
             <strong className="text-foam">
               Web / IRS source retrieval via agent tools:
             </strong>{" "}
-            Used to pull current TY2025 bracket and SE/QBI parameters into the
-            model (not a separate chat product).
+            Used to pull TY2025 and TY2026 bracket, §179, bonus, and SE/QBI
+            parameters into the model (not a separate chat product).
           </li>
         </ul>
         <p className="mt-4 text-sm text-muted">

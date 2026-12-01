@@ -18,7 +18,7 @@ export function SiteFooter() {
         </div>
       </div>
       <p className="mx-auto max-w-7xl px-5 pb-8 text-xs text-muted/80">
-        Not tax, legal, or accounting advice. TY2025 educational model with
+        Not tax, legal, or accounting advice. TY2025 and TY2026 educational model with
         simplified state rates. Confirm with a licensed professional before
         filing or forming an entity.
       </p>

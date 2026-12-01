@@ -2,9 +2,22 @@
 
 import { useMemo, useState } from "react";
 import { blankProfile, findVariant, SCENARIOS } from "@/lib/scenarios";
-import { runComparison } from "@/lib/tax/engine";
-import { listStates } from "@/lib/tax/state";
-import type { AthleteProfile, ViewMode } from "@/lib/types";
+import {
+  DEFAULT_GOALS,
+  DEFAULT_NIL_RULES,
+  runComparison,
+} from "@/lib/tax/engine";
+import { listStates, type StateTaxInfo } from "@/lib/tax/state";
+import {
+  SUPPORTED_TAX_YEARS,
+  type SupportedTaxYear,
+} from "@/lib/tax/tax-years";
+import type {
+  AthleteProfile,
+  GoalPriority,
+  OutOfStateAppearance,
+  ViewMode,
+} from "@/lib/types";
 import { money, pct } from "@/lib/format";
 import { ResultsPanel } from "./ResultsPanel";
 import { ExportExcelButton } from "./ExportExcelButton";
@@ -280,6 +293,8 @@ function AdvisorForm({
     patch: Partial<AthleteProfile> | ((prev: AthleteProfile) => AthleteProfile),
   ) => void;
 }) {
+  const goals = profile.goals ?? DEFAULT_GOALS;
+  const nilRules = profile.nilRules ?? DEFAULT_NIL_RULES;
   return (
     <div className="space-y-6 text-sm">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -403,12 +418,22 @@ function AdvisorForm({
           </select>
         </Field>
         <Field label="Tax year">
-          <input
-            type="number"
+          <select
             className="input-field"
             value={profile.taxYear}
             onChange={(e) => update("taxYear", Number(e.target.value))}
-          />
+          >
+            {SUPPORTED_TAX_YEARS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+            {!SUPPORTED_TAX_YEARS.includes(profile.taxYear as SupportedTaxYear) && (
+              <option value={profile.taxYear}>
+                {profile.taxYear} (uses nearest tables)
+              </option>
+            )}
+          </select>
         </Field>
       </div>
 
@@ -521,6 +546,88 @@ function AdvisorForm({
         </div>
       </div>
 
+      <div className="space-y-4 rounded-xl border border-line p-4">
+        <h3 className="font-semibold text-foam">Goals & NIL rules</h3>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Year-1 cash need (after tax)">
+            <input
+              type="number"
+              min={0}
+              className="input-field"
+              value={goals.shortTermCashNeed}
+              onChange={(e) =>
+                patchProfile({
+                  goals: { ...goals, shortTermCashNeed: Number(e.target.value) },
+                })
+              }
+            />
+          </Field>
+          <Field label="Planning horizon">
+            <select
+              className="input-field"
+              value={goals.horizonYears}
+              onChange={(e) =>
+                patchProfile({
+                  goals: { ...goals, horizonYears: Number(e.target.value) },
+                })
+              }
+            >
+              {[1, 2, 3, 4, 5].map((y) => (
+                <option key={y} value={y}>
+                  {y} {y === 1 ? "year" : "years"}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Optimize for">
+            <select
+              className="input-field"
+              value={goals.priority}
+              onChange={(e) =>
+                patchProfile({
+                  goals: {
+                    ...goals,
+                    priority: e.target.value as GoalPriority,
+                  },
+                })
+              }
+            >
+              <option value="balanced">Balanced</option>
+              <option value="cash_now">Cash now (year 1)</option>
+              <option value="long_term">Long term (cumulative)</option>
+            </select>
+          </Field>
+        </div>
+
+        <label className="flex items-start gap-2 text-xs text-muted">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={nilRules.athleteSstb}
+            onChange={(e) =>
+              patchProfile({
+                nilRules: { ...nilRules, athleteSstb: e.target.checked },
+              })
+            }
+          />
+          <span>
+            Athletics is a specified service trade (SSTB), so the QBI deduction
+            phases out at higher income. Turn off only if your advisor says the
+            income is not SSTB income.
+          </span>
+        </label>
+
+        <OutOfStateEditor
+          rows={nilRules.outOfStateAppearances}
+          states={states}
+          onChange={(outOfStateAppearances) =>
+            patchProfile({
+              nilRules: { ...nilRules, outOfStateAppearances },
+            })
+          }
+        />
+      </div>
+
       <Field label="Advisor notes">
         <textarea
           className="input-field min-h-[80px]"
@@ -528,6 +635,79 @@ function AdvisorForm({
           onChange={(e) => update("notes", e.target.value)}
         />
       </Field>
+    </div>
+  );
+}
+
+function OutOfStateEditor({
+  rows,
+  states,
+  onChange,
+}: {
+  rows: OutOfStateAppearance[];
+  states: StateTaxInfo[];
+  onChange: (rows: OutOfStateAppearance[]) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <h4 className="text-xs font-semibold text-foam">
+          Out-of-state appearances (nonresident tax)
+        </h4>
+        <button
+          type="button"
+          className="text-xs font-semibold text-mint"
+          onClick={() =>
+            onChange([...rows, { id: uid(), state: "TX", amount: 0 }])
+          }
+        >
+          + Add state
+        </button>
+      </div>
+      <div className="space-y-2">
+        {rows.map((row, idx) => (
+          <div key={row.id} className="flex gap-2">
+            <select
+              className="input-field w-44"
+              value={row.state}
+              onChange={(e) => {
+                const next = [...rows];
+                next[idx] = { ...row, state: e.target.value };
+                onChange(next);
+              }}
+            >
+              {states.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min={0}
+              className="input-field w-32"
+              value={row.amount}
+              onChange={(e) => {
+                const next = [...rows];
+                next[idx] = { ...row, amount: Number(e.target.value) };
+                onChange(next);
+              }}
+            />
+            <button
+              type="button"
+              className="px-2 text-xs text-coral"
+              onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+        {rows.length === 0 && (
+          <p className="text-xs text-muted">
+            None. Add each state where games, camps, or appearances took place.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

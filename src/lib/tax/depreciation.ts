@@ -1,31 +1,40 @@
-import {
-  BONUS_DEPRECIATION_RATE_2025,
-  MACRS_HALF_YEAR,
-  SECTION_179_LIMIT_2025,
-  SECTION_179_PHASEOUT_2025,
-} from "./constants";
+import { MACRS_HALF_YEAR } from "./constants";
+import { getTaxYearParams } from "./tax-years";
 import type { AssetLine, DepreciationMethod } from "../types";
 
 export function computeDepreciation(
   assets: AssetLine[],
   method: DepreciationMethod,
   taxYear: number,
+  /**
+   * §179 cannot exceed taxable business income from the trade or business
+   * (IRC §179(b)(3)). Pass gross income less cash expenses, before depreciation.
+   */
+  businessIncomeLimit?: number,
 ): {
   total: number;
   detail: { assetId: string; amount: number; note: string }[];
+  warnings: string[];
 } {
+  const warnings: string[] = [];
   if (method === "none" || assets.length === 0) {
-    return { total: 0, detail: [] };
+    return { total: 0, detail: [], warnings };
   }
+
+  const { params: tp, note: yearNote } = getTaxYearParams(taxYear);
+  if (yearNote) warnings.push(yearNote);
 
   const placed = assets.filter((a) => a.placedInServiceYear <= taxYear);
   const detail: { assetId: string; amount: number; note: string }[] = [];
 
   if (method === "section179") {
     const totalCost = placed.reduce((s, a) => s + a.cost, 0);
-    let limit = SECTION_179_LIMIT_2025;
-    if (totalCost > SECTION_179_PHASEOUT_2025) {
-      limit = Math.max(0, limit - (totalCost - SECTION_179_PHASEOUT_2025));
+    let limit = tp.section179Limit;
+    if (totalCost > tp.section179Phaseout) {
+      limit = Math.max(0, limit - (totalCost - tp.section179Phaseout));
+    }
+    if (businessIncomeLimit !== undefined && businessIncomeLimit < limit) {
+      limit = Math.max(0, businessIncomeLimit);
     }
     let remaining = limit;
     for (const asset of placed) {
@@ -49,14 +58,29 @@ export function computeDepreciation(
             : `Partial §179 (limit remaining).`,
       });
     }
-    return { total: detail.reduce((s, d) => s + d.amount, 0), detail };
+    const thisYearCost = placed
+      .filter((a) => a.placedInServiceYear === taxYear)
+      .reduce((s, a) => s + a.cost, 0);
+    const deducted = detail.reduce((s, d) => s + d.amount, 0);
+    if (thisYearCost - deducted > 0.5) {
+      warnings.push(
+        `$${Math.round(thisYearCost - deducted).toLocaleString("en-US")} of §179 cost is not deducted this year. Carryforward to later years is not modeled, so later years may be understated.`,
+      );
+    }
+    return {
+      total: deducted,
+      detail,
+      warnings,
+    };
   }
+
+  const bonusRate = tp.bonusDepreciationRate;
 
   if (method === "bonus") {
     for (const asset of placed) {
       if (asset.placedInServiceYear !== taxYear) {
         // Remaining basis after prior bonus - approximate MACRS on leftover
-        const priorBonus = asset.cost * BONUS_DEPRECIATION_RATE_2025;
+        const priorBonus = asset.cost * bonusRate;
         const basis = asset.cost - priorBonus;
         const yearIndex = taxYear - asset.placedInServiceYear;
         const rates =
@@ -70,16 +94,20 @@ export function computeDepreciation(
         });
         continue;
       }
-      const bonus = asset.cost * BONUS_DEPRECIATION_RATE_2025;
+      const bonus = asset.cost * bonusRate;
       const rates = MACRS_HALF_YEAR[asset.recoveryYears] ?? MACRS_HALF_YEAR[7];
       const macrs = (asset.cost - bonus) * (rates[0] ?? 0);
       detail.push({
         assetId: asset.id,
         amount: bonus + macrs,
-        note: `${BONUS_DEPRECIATION_RATE_2025 * 100}% bonus + year-1 MACRS on remainder.`,
+        note: `${bonusRate * 100}% bonus + year-1 MACRS on remainder.`,
       });
     }
-    return { total: detail.reduce((s, d) => s + d.amount, 0), detail };
+    return {
+      total: detail.reduce((s, d) => s + d.amount, 0),
+      detail,
+      warnings,
+    };
   }
 
   // MACRS only
@@ -94,5 +122,9 @@ export function computeDepreciation(
       note: `MACRS ${asset.recoveryYears}-year, year ${yearIndex + 1} (${(rate * 100).toFixed(2)}%).`,
     });
   }
-  return { total: detail.reduce((s, d) => s + d.amount, 0), detail };
+  return {
+    total: detail.reduce((s, d) => s + d.amount, 0),
+    detail,
+    warnings,
+  };
 }

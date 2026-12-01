@@ -191,7 +191,7 @@ export const SCENARIOS: ScenarioPreset[] = [
         id: "rob-y1",
         label: "Year 1",
         description:
-          "§179 on gym + equipment; take all excess as distributions.",
+          "§179 on gym + equipment, capped at business income; take all excess as distributions.",
         profile: robBase({
           taxYear: 2025,
           depreciationMethod: "section179",

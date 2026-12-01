@@ -7,6 +7,7 @@
 - Building the Next.js application (tax engine, UI, presets, documentation)
 - Branding ideation around the NIL acronym / “Make My Taxes NIL” tagline
 - Drafting educational primer and athlete-facing copy
+- Dec 1 update: verifying TY2026 figures against IRS Rev. Proc. 2025-32 and the §179 / bonus depreciation rules; correcting outdated TY2025 §179 and bonus values; moving tax values into per-year tables; adding goals (year-1 cash need, horizon, priority), a multi-year projection, the SSTB toggle, out-of-state appearance tax, and the related UI and results
 
 ## 2. Chain of prompting / iteration log
 
@@ -17,6 +18,10 @@
 5. **Brand lock** :  Short brand **NIL**, tagline **Make My Taxes NIL**, expansion **Nullify Income Levies**; repo `make-my-taxes-nil`.
 6. **Tax research** :  Agent retrieved IRS TY2025 parameters for the model.
 7. **Build iterations** :  Domain types → tax modules → scenarios → pages → GitHub.
+8. **Repo access** :  User asked whether a GitHub invitation had arrived; AI checked GitHub, cloned the project, and created a branch named Luke. Nothing on the live site was changed.
+9. **Brainstorm** :  User asked for improvement ideas; AI reviewed the planner and engine and listed ideas.
+10. **Assignment brief + local install** :  User pasted the assignment brief and asked for local editing; AI ran `npm install`, confirmed build and lint.
+11. **Full improvement pass (Dec 1)** :  User asked for all four improvement areas done locally on Luke with a change list. AI pulled the IRS TY2026 figures and §179 rules; found that the first draft's 2025 §179 limits and 40% bonus rate were wrong; moved tax values into per-year tables; added goals, NIL rules, and the multi-year view; compared results before and after. Starr and Alex results did not change. Rob Year 1 and Year 2 changed because of the corrected §179 and TY2026 rules.
 
 ## 3. Output classification
 
@@ -26,12 +31,14 @@
 - First-pass Next.js components and visual theme
 - Athlete-view language simplifications
 - First draft of disclosure structure
+- Initial 2025 §179 limits ($1.25M / $3.13M) and 40% bonus rate. Found outdated on Dec 1 review; corrected to $2.5M / $4.0M and 100%
 
 ### b) Hybrid AI / human generated
 
 - Brand: human “make my taxes NIL” + AI packaging (Nullify Income Levies)
 - Tax engine: AI implementation directed by human case requirements
 - Starr / Rob / Alex presets: AI-encoded from human-provided PDF
+- Dec 1 update: human chose the four improvement areas and asked for a change list; AI wrote the code and retrieved TY2026 IRS figures. The group must still check the figures against the IRS sources and confirm the model choices
 - README / submission packaging
 
 ### c) Purely human generated

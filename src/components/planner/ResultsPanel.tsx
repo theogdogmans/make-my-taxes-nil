@@ -20,6 +20,11 @@ export function ResultsPanel({
     planningTips,
     warnings,
     profile,
+    goals,
+    projection,
+    cumulativeAfterTaxCash,
+    cumulativeWealth,
+    goalFit,
   } = comparison;
   const bestCash = Math.max(...results.map((r) => r.afterTaxCash));
   const rec = results.find((r) => r.entity === recommended)!;
@@ -93,6 +98,26 @@ export function ResultsPanel({
               ))}
           </div>
         </div>
+
+        {(goals.shortTermCashNeed > 0 || goals.horizonYears > 1) && (
+          <div className="rounded-xl border border-line p-4 text-sm text-muted">
+            {goals.shortTermCashNeed > 0 && (
+              <p>
+                You need {money(goals.shortTermCashNeed)} after tax this year.{" "}
+                {goalFit.entitiesMeetingNeed.includes(recommended)
+                  ? `Our pick covers that with ${money(goalFit.yearOneCoverage[recommended])} to spare.`
+                  : "Our pick does not cover that in year 1. Ask your advisor about a bridge plan."}
+              </p>
+            )}
+            {goals.horizonYears > 1 && (
+              <p className="mt-2">
+                Over {goals.horizonYears} years, our pick keeps about{" "}
+                {money(cumulativeAfterTaxCash[recommended])} after tax (same
+                deal flow each year).
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="rounded-xl border border-sun/30 bg-sun/10 p-4 text-sm text-foam">
           <p className="font-semibold text-sun">Next steps</p>
@@ -260,6 +285,80 @@ export function ResultsPanel({
             </div>
           ))}
         </div>
+      </div>
+
+      <div className="panel overflow-x-auto p-5 sm:p-6">
+        <h3 className="font-display text-xl text-foam">
+          Goals and multi-year view
+        </h3>
+        <p className="mt-2 text-xs text-muted">
+          Optimize for:{" "}
+          {goals.priority === "cash_now"
+            ? "cash now (year 1)"
+            : goals.priority === "long_term"
+              ? "long term (cumulative)"
+              : "balanced"}{" "}
+          · Horizon: {goals.horizonYears}{" "}
+          {goals.horizonYears === 1 ? "year" : "years"} · Year-1 cash need:{" "}
+          {money(goals.shortTermCashNeed)}
+        </p>
+        <table className="mt-4 w-full min-w-[640px] text-left text-sm">
+          <thead>
+            <tr className="border-b border-line text-xs uppercase tracking-wider text-muted">
+              <th className="py-2 pr-3 font-medium">Tax year</th>
+              {results.map((r) => (
+                <th key={r.entity} className="py-2 pr-3 font-medium">
+                  {r.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="text-foam">
+            {projection.map((y, i) => (
+              <tr key={y.year} className="border-b border-line/60">
+                <td className="py-2 pr-3">
+                  {y.year}
+                  {i === 0 ? " (year 1)" : ""}
+                  {y.usesProxyTables ? " - proxy tables" : ""}
+                </td>
+                {results.map((r) => (
+                  <td key={r.entity} className="py-2 pr-3">
+                    {money(y.afterTaxCash[r.entity])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            <tr className="font-semibold text-mint">
+              <td className="py-2 pr-3">Cumulative cash</td>
+              {results.map((r) => (
+                <td key={r.entity} className="py-2 pr-3">
+                  {money(cumulativeAfterTaxCash[r.entity])}
+                </td>
+              ))}
+            </tr>
+            <tr className="text-muted">
+              <td className="py-2 pr-3">
+                Cumulative cash + retained (long-term score)
+              </td>
+              {results.map((r) => (
+                <td key={r.entity} className="py-2 pr-3">
+                  {money(cumulativeWealth[r.entity])}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+        <p className="mt-4 text-sm text-muted">
+          {goalFit.cashNeed > 0
+            ? `Entities covering the ${money(goalFit.cashNeed)} year-1 need: ${
+                goalFit.entitiesMeetingNeed.length
+                  ? goalFit.entitiesMeetingNeed
+                      .map((e) => ENTITY_LABELS[e])
+                      .join(", ")
+                  : "none"
+              }.`
+            : "No year-1 cash need entered. Add one in Goals & NIL rules to test coverage."}
+        </p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">

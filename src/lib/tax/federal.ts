@@ -1,18 +1,14 @@
 import {
   ADDITIONAL_MEDICARE_RATE,
   ADDITIONAL_MEDICARE_THRESHOLD,
-  FEDERAL_BRACKETS,
   NIIT_RATE,
   NIIT_THRESHOLD,
-  QD_BRACKETS,
-  QBI_THRESHOLD,
   SE_COMBINED_RATE,
   SE_MEDICARE_RATE,
   SE_SOCIAL_SECURITY_RATE,
   SE_TAXABLE_PERCENT,
-  SS_WAGE_BASE_2025,
-  STANDARD_DEDUCTION,
 } from "./constants";
+import type { TaxYearParams } from "./tax-years";
 import type { FilingStatus } from "../types";
 
 export function progressiveTax(
@@ -34,21 +30,23 @@ export function progressiveTax(
 export function federalOrdinaryTax(
   taxableIncome: number,
   filingStatus: FilingStatus,
+  tp: TaxYearParams,
 ): number {
-  return progressiveTax(taxableIncome, FEDERAL_BRACKETS[filingStatus]);
+  return progressiveTax(taxableIncome, tp.brackets[filingStatus]);
 }
 
 export function qualifiedDividendTax(
   dividends: number,
   taxableIncomeIncludingDividends: number,
   filingStatus: FilingStatus,
+  tp: TaxYearParams,
 ): number {
   if (dividends <= 0) return 0;
   const ordinaryPortion = Math.max(
     0,
     taxableIncomeIncludingDividends - dividends,
   );
-  const brackets = QD_BRACKETS[filingStatus];
+  const brackets = tp.qualifiedDividendBrackets[filingStatus];
   let remaining = dividends;
   let taxedAt = ordinaryPortion;
   let tax = 0;
@@ -66,11 +64,12 @@ export function qualifiedDividendTax(
 
 export function selfEmploymentTax(
   netSEIncome: number,
-  otherWagesSubjectToSS = 0,
+  otherWagesSubjectToSS: number,
+  tp: TaxYearParams,
 ): { total: number; ss: number; medicare: number } {
   if (netSEIncome <= 0) return { total: 0, ss: 0, medicare: 0 };
   const seBase = netSEIncome * SE_TAXABLE_PERCENT;
-  const ssRoom = Math.max(0, SS_WAGE_BASE_2025 - otherWagesSubjectToSS);
+  const ssRoom = Math.max(0, tp.socialSecurityWageBase - otherWagesSubjectToSS);
   const ss = Math.min(seBase, ssRoom) * SE_SOCIAL_SECURITY_RATE;
   const medicare = seBase * SE_MEDICARE_RATE;
   return { total: ss + medicare, ss, medicare };
@@ -103,28 +102,39 @@ export function niitTax(
   return base * NIIT_RATE;
 }
 
-export function standardDeduction(filingStatus: FilingStatus): number {
-  return STANDARD_DEDUCTION[filingStatus];
+export function standardDeduction(
+  filingStatus: FilingStatus,
+  tp: TaxYearParams,
+): number {
+  return tp.standardDeduction[filingStatus];
 }
 
 /**
  * QBI §199A - simplified model:
- * - Full 20% below threshold
- * - Linear phase-out over $50k ($100k MFJ) for SSTB / wage-limit simplification
- * - NIL influencer / appearance income treated as SSTB-like above threshold
+ * - Full 20% below the threshold.
+ * - SSTB (athletics is a listed SSTB field): deduction phases out linearly
+ *   across the phase-in range above the threshold, then goes to zero.
+ * - Non-SSTB: 50% haircut in the phase-out range (wage/UBIA limits omitted).
  */
 export function qbiDeduction(opts: {
   qbi: number;
   taxableIncomeBeforeQbi: number;
   filingStatus: FilingStatus;
+  tp: TaxYearParams;
   isSstb?: boolean;
 }): number {
-  const { qbi, taxableIncomeBeforeQbi, filingStatus, isSstb = true } = opts;
+  const {
+    qbi,
+    taxableIncomeBeforeQbi,
+    filingStatus,
+    tp,
+    isSstb = true,
+  } = opts;
   if (qbi <= 0 || taxableIncomeBeforeQbi <= 0) return 0;
 
   const tentative = Math.min(qbi * 0.2, taxableIncomeBeforeQbi * 0.2);
-  const threshold = QBI_THRESHOLD[filingStatus];
-  const phaseRange = filingStatus === "mfj" ? 100000 : 50000;
+  const threshold = tp.qbiThreshold[filingStatus];
+  const phaseRange = tp.qbiPhaseInRange[filingStatus];
 
   if (taxableIncomeBeforeQbi <= threshold) {
     return tentative;

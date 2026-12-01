@@ -15,12 +15,36 @@ import {
   standardDeduction,
 } from "./federal";
 import { estimateStateIncomeTax, getState } from "./state";
+import { getTaxYearParams } from "./tax-years";
 import type {
   AthleteProfile,
   ComparisonResult,
   EntityResult,
   EntityType,
+  GoalProfile,
+  NilRules,
+  ProjectionYear,
 } from "../types";
+
+export const DEFAULT_GOALS: GoalProfile = {
+  shortTermCashNeed: 0,
+  horizonYears: 1,
+  priority: "balanced",
+};
+
+export const DEFAULT_NIL_RULES: NilRules = {
+  athleteSstb: true,
+  outOfStateAppearances: [],
+};
+
+const MAX_HORIZON_YEARS = 5;
+
+const ENTITIES: EntityType[] = [
+  "sole_prop",
+  "llc_disregarded",
+  "s_corp",
+  "c_corp",
+];
 
 function sum(nums: number[]): number {
   return nums.reduce((a, b) => a + b, 0);
@@ -35,20 +59,60 @@ function salaryPercent(
   );
 }
 
+function resolveGoals(profile: AthleteProfile): GoalProfile {
+  const g = profile.goals ?? DEFAULT_GOALS;
+  return {
+    shortTermCashNeed: Math.max(0, g.shortTermCashNeed),
+    horizonYears: Math.min(
+      MAX_HORIZON_YEARS,
+      Math.max(1, Math.round(g.horizonYears)),
+    ),
+    priority: g.priority,
+  };
+}
+
+function resolveNilRules(profile: AthleteProfile): NilRules {
+  return { ...DEFAULT_NIL_RULES, ...profile.nilRules };
+}
+
+/**
+ * Nonresident state tax on NIL income earned at appearances in other states.
+ * Apportioned by each state's share of gross NIL income, applied to net business
+ * income. The resident state's credit for taxes paid elsewhere is not modeled.
+ */
+function nonResidentStateTax(profile: AthleteProfile, netIncome: number): number {
+  const rules = resolveNilRules(profile);
+  const gross = sum(profile.incomes.map((i) => i.amount));
+  if (gross <= 0 || netIncome <= 0) return 0;
+  return sum(
+    rules.outOfStateAppearances
+      .filter((a) => a.state && a.state !== profile.taxResidencyState)
+      .map((a) =>
+        estimateStateIncomeTax(
+          a.state,
+          netIncome * Math.min(1, Math.max(0, a.amount) / gross),
+        ),
+      ),
+  );
+}
+
 function baseBusiness(profile: AthleteProfile) {
   const grossIncome = sum(profile.incomes.map((i) => i.amount));
   const cashExpenses = sum(profile.expenses.map((e) => e.amount));
-  const { total: depreciation } = computeDepreciation(
+  const dep = computeDepreciation(
     profile.assets,
     profile.depreciationMethod,
     profile.taxYear,
+    grossIncome - cashExpenses,
   );
+  const depreciation = dep.total;
   const businessDeductions = cashExpenses + depreciation;
   const netBusinessIncome = grossIncome - businessDeductions;
   return {
     grossIncome,
     cashExpenses,
     depreciation,
+    depreciationWarnings: dep.warnings,
     businessDeductions,
     netBusinessIncome,
   };
@@ -58,37 +122,48 @@ function calcPassThrough(
   profile: AthleteProfile,
   entity: "sole_prop" | "llc_disregarded",
 ): EntityResult {
+  const { params: tp } = getTaxYearParams(profile.taxYear);
+  const rules = resolveNilRules(profile);
   const base = baseBusiness(profile);
   const otherWages = profile.otherWages + profile.spouseWages;
-  const se = selfEmploymentTax(Math.max(0, base.netBusinessIncome), otherWages);
+  const se = selfEmploymentTax(
+    Math.max(0, base.netBusinessIncome),
+    otherWages,
+    tp,
+  );
   const halfSE = se.total / 2;
 
   const agiBefore = Math.max(0, base.netBusinessIncome - halfSE + otherWages);
-  const std = standardDeduction(profile.filingStatus);
+  const std = standardDeduction(profile.filingStatus, tp);
   const taxableBeforeQbi = Math.max(0, agiBefore - std);
   const qbi = qbiDeduction({
     qbi: Math.max(0, base.netBusinessIncome - halfSE),
     taxableIncomeBeforeQbi: taxableBeforeQbi,
     filingStatus: profile.filingStatus,
-    isSstb: true,
+    tp,
+    isSstb: rules.athleteSstb,
   });
   const taxableIncome = Math.max(0, taxableBeforeQbi - qbi);
   const federalIncomeTax = federalOrdinaryTax(
     taxableIncome,
     profile.filingStatus,
+    tp,
   );
   const addMed = additionalMedicareTax(
     otherWages + Math.max(0, base.netBusinessIncome) * 0.9235,
     profile.filingStatus,
   );
-  const stateIncomeTax = estimateStateIncomeTax(
+  const residentStateTax = estimateStateIncomeTax(
     profile.taxResidencyState,
     taxableIncome,
   );
-  const totalTax = federalIncomeTax + se.total + addMed + stateIncomeTax;
-  const afterTaxBusiness = base.netBusinessIncome - totalTax + otherWages * 0;
-  // Cash from business after all taxes attributable to business:
-  // Allocate other wages' ordinary tax roughly - keep model focused on NIL cash.
+  const nonResState = nonResidentStateTax(
+    profile,
+    Math.max(0, base.netBusinessIncome),
+  );
+  const stateIncomeTax = residentStateTax + nonResState;
+
+  // Share of federal/state/Medicare tax attributable to NIL profit (vs. other wages)
   const nilShareOfAgi =
     agiBefore > 0
       ? Math.max(0, base.netBusinessIncome - halfSE) / agiBefore
@@ -124,6 +199,7 @@ function calcPassThrough(
     corporateTaxableIncome: 0,
     corporateTax: 0,
     dividends: 0,
+    retainedEarnings: Math.max(0, base.netBusinessIncome) * (1 - profile.distributionRate),
     qbiDeduction: qbi,
     adjustedGrossIncome: agiBefore,
     taxableIncome,
@@ -138,7 +214,9 @@ function calcPassThrough(
     forms,
     highlights: [
       "All net profit subject to self-employment tax (Social Security + Medicare).",
-      "Eligible for QBI deduction subject to taxable-income / SSTB limits.",
+      rules.athleteSstb
+        ? "QBI deduction subject to taxable-income limits; athletics is an SSTB, so it phases out at higher income."
+        : "QBI deduction subject to taxable-income limits (SSTB treatment turned off in NIL rules).",
       entity === "llc_disregarded"
         ? "LLC adds liability shield; taxed like a sole prop by default."
         : "Simplest setup - no separate corporate return.",
@@ -147,6 +225,8 @@ function calcPassThrough(
 }
 
 function calcSCorp(profile: AthleteProfile): EntityResult {
+  const { params: tp } = getTaxYearParams(profile.taxYear);
+  const rules = resolveNilRules(profile);
   const base = baseBusiness(profile);
   const pct = salaryPercent(profile, "s_corp");
   const salary = Math.min(
@@ -164,27 +244,31 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
       profile.otherWages +
       profile.spouseWages,
   );
-  const std = standardDeduction(profile.filingStatus);
+  const std = standardDeduction(profile.filingStatus, tp);
   const taxableBeforeQbi = Math.max(0, agiCorrect - std);
   const qbi = qbiDeduction({
     qbi: Math.max(0, passThrough),
     taxableIncomeBeforeQbi: taxableBeforeQbi,
     filingStatus: profile.filingStatus,
-    isSstb: true,
+    tp,
+    isSstb: rules.athleteSstb,
   });
   const taxableIncome = Math.max(0, taxableBeforeQbi - qbi);
   const federalIncomeTax = federalOrdinaryTax(
     taxableIncome,
     profile.filingStatus,
+    tp,
   );
   const addMed = additionalMedicareTax(
     salary + profile.otherWages + profile.spouseWages,
     profile.filingStatus,
   );
-  const stateIncomeTax = estimateStateIncomeTax(
+  const residentStateTax = estimateStateIncomeTax(
     profile.taxResidencyState,
     taxableIncome,
   );
+  const nonResState = nonResidentStateTax(profile, Math.max(0, passThrough));
+  const stateIncomeTax = residentStateTax + nonResState;
 
   const distributions = Math.max(0, passThrough) * profile.distributionRate;
   const nilOrdinary = salary + Math.max(passThrough, 0);
@@ -216,6 +300,7 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
     corporateTaxableIncome: 0,
     corporateTax: 0,
     dividends: distributions,
+    retainedEarnings: Math.max(0, passThrough) * (1 - profile.distributionRate),
     qbiDeduction: qbi,
     adjustedGrossIncome: agiCorrect,
     taxableIncome,
@@ -224,7 +309,7 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
     niit: 0,
     stateIncomeTax,
     totalTax: totalTaxOnNil,
-    afterTaxCash,
+    afterTaxCash: afterTaxCash - nonResState,
     effectiveRate:
       base.netBusinessIncome > 0 ? totalTaxOnNil / base.netBusinessIncome : 0,
     forms: [
@@ -243,6 +328,7 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
 }
 
 function calcCCorp(profile: AthleteProfile): EntityResult {
+  const { params: tp } = getTaxYearParams(profile.taxYear);
   const base = baseBusiness(profile);
   const pct = salaryPercent(profile, "c_corp");
   const salary = Math.min(
@@ -261,81 +347,36 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
   const dividends = afterCorpEarnings * profile.distributionRate;
 
   const ordinaryAgi = salary + profile.otherWages + profile.spouseWages;
-  const std = standardDeduction(profile.filingStatus);
+  const std = standardDeduction(profile.filingStatus, tp);
   // Taxable income excluding dividends first for bracket stacking
   const taxableOrdinary = Math.max(0, ordinaryAgi - std);
   const taxableWithDiv = taxableOrdinary + dividends;
 
-  const ordinaryTax = federalOrdinaryTax(taxableOrdinary, profile.filingStatus);
+  const ordinaryTax = federalOrdinaryTax(
+    taxableOrdinary,
+    profile.filingStatus,
+    tp,
+  );
   const divTax = qualifiedDividendTax(
     dividends,
     taxableWithDiv,
     profile.filingStatus,
+    tp,
   );
   const federalIncomeTax = ordinaryTax + divTax;
 
-  const addMed = additionalMedicareTax(
-    salary + profile.otherWages + profile.spouseWages,
-    profile.filingStatus,
-  );
   const niit = niitTax(
     dividends,
     ordinaryAgi + dividends,
     profile.filingStatus,
   );
-  const stateIncomeTax = estimateStateIncomeTax(
-    profile.taxResidencyState,
-    taxableOrdinary + dividends,
-  );
 
-  const nilOrdinaryIncome = salary;
-  const totalOrdinary = ordinaryAgi || 1;
-  const ordinaryTaxShare =
-    (ordinaryTax +
-      stateIncomeTax * (taxableOrdinary / (taxableOrdinary + dividends || 1)) +
-      addMed) *
-    (nilOrdinaryIncome / totalOrdinary);
-
-  // Simpler NIL-focused tax stack:
+  // Share of ordinary tax attributable to salary (vs. other household wages)
   const fitOnSalaryShare =
     ordinaryAgi > 0 ? ordinaryTax * (salary / ordinaryAgi) : 0;
-  const stateOnNil =
-    estimateStateIncomeTax(profile.taxResidencyState, salary + dividends) -
-    estimateStateIncomeTax(
-      profile.taxResidencyState,
-      profile.otherWages + profile.spouseWages,
-    );
-
-  const totalTaxOnNil =
-    corporateTax +
-    employerPayrollTax +
-    employeePayrollTax +
-    fitOnSalaryShare +
-    divTax +
-    addMed *
-      (salary / (salary + profile.otherWages + profile.spouseWages || 1)) +
-    niit +
-    Math.max(0, stateOnNil);
-
-  const afterTaxCash =
-    salary -
-    employeePayrollTax -
-    fitOnSalaryShare -
-    addMed *
-      (salary / (salary + profile.otherWages + profile.spouseWages || 1)) -
-    Math.max(
-      0,
-      estimateStateIncomeTax(profile.taxResidencyState, salary) -
-        estimateStateIncomeTax(profile.taxResidencyState, 0) * 0,
-    ) +
-    dividends -
-    divTax -
-    niit -
-    estimateStateIncomeTax(profile.taxResidencyState, dividends);
-
-  // Cleaner cash model:
   const salaryState = estimateStateIncomeTax(profile.taxResidencyState, salary);
   const divState = estimateStateIncomeTax(profile.taxResidencyState, dividends);
+  const nonResState = nonResidentStateTax(profile, salary);
   const addMedNil =
     additionalMedicareTax(
       salary + profile.otherWages + profile.spouseWages,
@@ -346,7 +387,7 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
       profile.filingStatus,
     );
 
-  const cleanAfterTax =
+  const afterTaxCash =
     salary -
     employeePayrollTax -
     fitOnSalaryShare -
@@ -355,22 +396,20 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     dividends -
     divTax -
     niit -
-    divState;
+    divState -
+    nonResState;
 
-  const cleanTotalTax =
+  const totalTaxOnNil =
     corporateTax +
     employerPayrollTax +
     employeePayrollTax +
     fitOnSalaryShare +
     salaryState +
+    nonResState +
     addMedNil +
     divTax +
     niit +
     divState;
-
-  void afterTaxCash;
-  void totalTaxOnNil;
-  void ordinaryTaxShare;
 
   return {
     entity: "c_corp",
@@ -388,17 +427,18 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     corporateTaxableIncome,
     corporateTax,
     dividends,
+    retainedEarnings: afterCorpEarnings - dividends,
     qbiDeduction: 0,
     adjustedGrossIncome: ordinaryAgi + dividends,
     taxableIncome: taxableWithDiv,
     federalIncomeTax,
     additionalMedicareTax: addMedNil,
     niit,
-    stateIncomeTax: salaryState + divState,
-    totalTax: cleanTotalTax,
-    afterTaxCash: cleanAfterTax,
+    stateIncomeTax: salaryState + divState + nonResState,
+    totalTax: totalTaxOnNil,
+    afterTaxCash,
     effectiveRate:
-      base.netBusinessIncome > 0 ? cleanTotalTax / base.netBusinessIncome : 0,
+      base.netBusinessIncome > 0 ? totalTaxOnNil / base.netBusinessIncome : 0,
     forms: [
       "Form 1120",
       "Form W-2",
@@ -414,6 +454,15 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
   };
 }
 
+function calcAllEntities(profile: AthleteProfile): EntityResult[] {
+  return [
+    calcPassThrough(profile, "sole_prop"),
+    calcPassThrough(profile, "llc_disregarded"),
+    calcSCorp(profile),
+    calcCCorp(profile),
+  ];
+}
+
 function buildTips(profile: AthleteProfile, results: EntityResult[]): string[] {
   const tips: string[] = [];
   const state = getState(profile.taxResidencyState);
@@ -424,6 +473,20 @@ function buildTips(profile: AthleteProfile, results: EntityResult[]): string[] {
   } else {
     tips.push(
       `${state.name} individual tax modeled at ~${(state.individualRate * 100).toFixed(2)}%. Confirm domicile vs. school-state sourcing rules.`,
+    );
+  }
+
+  const rules = resolveNilRules(profile);
+  const nonResidentStates = [
+    ...new Set(
+      rules.outOfStateAppearances
+        .filter((a) => a.state && a.state !== profile.taxResidencyState)
+        .map((a) => a.state),
+    ),
+  ];
+  if (nonResidentStates.length > 0) {
+    tips.push(
+      `Out-of-state appearances in ${nonResidentStates.join(", ")} are taxed as nonresident income. Check each state's rules and whether your resident state gives a credit.`,
     );
   }
 
@@ -465,23 +528,33 @@ function formatMoney(n: number): string {
 function recommend(
   profile: AthleteProfile,
   results: EntityResult[],
+  score: Record<EntityType, number>,
+  goals: GoalProfile,
 ): { recommended: EntityType; reasons: string[]; warnings: string[] } {
-  const ranked = [...results].sort((a, b) => b.afterTaxCash - a.afterTaxCash);
+  const distributionRate = profile.distributionRate;
+  const ranked = [...results].sort((a, b) => score[b.entity] - score[a.entity]);
   const best = ranked[0];
   const reasons: string[] = [];
   const warnings: string[] = [];
 
+  const basis =
+    goals.priority === "cash_now"
+      ? "year-1 after-tax cash"
+      : goals.priority === "long_term"
+        ? `cumulative after-tax cash plus retained earnings over ${goals.horizonYears} years`
+        : `blend of year-1 after-tax cash and average annual wealth (cash plus retained earnings)`;
   reasons.push(
-    `${best.label} produces the highest modeled after-tax cash (${formatMoney(best.afterTaxCash)}).`,
+    `${best.label} produces the highest modeled ${basis} (${formatMoney(score[best.entity])}).`,
   );
 
   const s = results.find((r) => r.entity === "s_corp")!;
   const sole = results.find((r) => r.entity === "sole_prop")!;
   const c = results.find((r) => r.entity === "c_corp")!;
+  const llc = results.find((r) => r.entity === "llc_disregarded")!;
 
   if (s.afterTaxCash > sole.afterTaxCash) {
     reasons.push(
-      `S-corp payroll-tax savings on distributions beat sole-prop SE tax by ${formatMoney(s.afterTaxCash - sole.afterTaxCash)}.`,
+      `S-corp payroll-tax savings on distributions beat sole-prop SE tax by ${formatMoney(s.afterTaxCash - sole.afterTaxCash)} in year 1.`,
     );
   }
   if (c.afterTaxCash < s.afterTaxCash) {
@@ -490,15 +563,13 @@ function recommend(
     );
   }
   if (
-    profile.distributionRate <= 0.55 &&
+    distributionRate <= 0.55 &&
     c.afterTaxCash > sole.afterTaxCash * 0.95
   ) {
     reasons.push(
       "Lower distribution rate softens C-corp double tax via earnings retention.",
     );
   }
-
-  const llc = results.find((r) => r.entity === "llc_disregarded")!;
   if (Math.abs(llc.afterTaxCash - sole.afterTaxCash) < 1) {
     reasons.push(
       "Single-member LLC mirrors sole-prop tax - choose LLC when liability protection matters (camps, appearances, product).",
@@ -521,7 +592,7 @@ function recommend(
   let recommended = best.entity;
   if (
     recommended === "sole_prop" &&
-    llc.afterTaxCash >= sole.afterTaxCash - 1
+    score.llc_disregarded >= score.sole_prop - 1
   ) {
     recommended = "llc_disregarded";
     reasons.push(
@@ -533,13 +604,106 @@ function recommend(
 }
 
 export function runComparison(profile: AthleteProfile): ComparisonResult {
-  const results: EntityResult[] = [
-    calcPassThrough(profile, "sole_prop"),
-    calcPassThrough(profile, "llc_disregarded"),
-    calcSCorp(profile),
-    calcCCorp(profile),
-  ];
-  const { recommended, reasons, warnings } = recommend(profile, results);
+  const goals = resolveGoals(profile);
+  const results = calcAllEntities(profile);
+
+  // Multi-year projection: same deal flow each year, depreciation recalculated per year.
+  const projection: ProjectionYear[] = [];
+  const cumulative = Object.fromEntries(ENTITIES.map((e) => [e, 0])) as Record<
+    EntityType,
+    number
+  >;
+  const cumulativeWealth = Object.fromEntries(
+    ENTITIES.map((e) => [e, 0]),
+  ) as Record<EntityType, number>;
+  for (let k = 0; k < goals.horizonYears; k++) {
+    const year = profile.taxYear + k;
+    const yearResults = k === 0 ? results : calcAllEntities({ ...profile, taxYear: year });
+    const afterTaxCash = Object.fromEntries(
+      yearResults.map((r) => [r.entity, r.afterTaxCash]),
+    ) as Record<EntityType, number>;
+    const retainedEarnings = Object.fromEntries(
+      yearResults.map((r) => [r.entity, r.retainedEarnings]),
+    ) as Record<EntityType, number>;
+    for (const e of ENTITIES) {
+      cumulative[e] += afterTaxCash[e];
+      cumulativeWealth[e] += afterTaxCash[e] + retainedEarnings[e];
+    }
+    projection.push({
+      year,
+      afterTaxCash,
+      retainedEarnings,
+      usesProxyTables: getTaxYearParams(year).isProxy,
+    });
+  }
+
+  const yearOne = Object.fromEntries(
+    results.map((r) => [r.entity, r.afterTaxCash]),
+  ) as Record<EntityType, number>;
+  const averageWealth = Object.fromEntries(
+    ENTITIES.map((e) => [e, cumulativeWealth[e] / goals.horizonYears]),
+  ) as Record<EntityType, number>;
+
+  // cash_now: year-1 cash to the athlete.
+  // long_term: cumulative cash + retained earnings over the horizon.
+  // balanced: average of year-1 cash and average annual wealth.
+  const score = Object.fromEntries(
+    ENTITIES.map((e) => {
+      const value =
+        goals.priority === "long_term"
+          ? cumulativeWealth[e]
+          : goals.priority === "cash_now"
+            ? yearOne[e]
+            : (yearOne[e] + averageWealth[e]) / 2;
+      return [e, value];
+    }),
+  ) as Record<EntityType, number>;
+
+  const { recommended, reasons, warnings } = recommend(
+    profile,
+    results,
+    score,
+    goals,
+  );
+
+  // Goal fit: does each entity cover the athlete's year-1 cash need?
+  const cashNeed = goals.shortTermCashNeed;
+  const yearOneCoverage = Object.fromEntries(
+    ENTITIES.map((e) => [e, yearOne[e] - cashNeed]),
+  ) as Record<EntityType, number>;
+  const entitiesMeetingNeed = ENTITIES.filter((e) => yearOneCoverage[e] >= 0);
+  if (cashNeed > 0) {
+    if (entitiesMeetingNeed.length === 0) {
+      warnings.push(
+        `No entity covers the ${formatMoney(cashNeed)} year-1 cash need. Raise distributions, lower salary, or reduce expenses.`,
+      );
+    } else if (!entitiesMeetingNeed.includes(recommended)) {
+      warnings.push(
+        `${ENTITY_LABELS[recommended]} is the best long-run pick but does not cover the ${formatMoney(cashNeed)} year-1 need. Consider a bridge plan.`,
+      );
+    } else {
+      reasons.push(
+        `${ENTITY_LABELS[recommended]} covers the ${formatMoney(cashNeed)} year-1 cash need with ${formatMoney(yearOneCoverage[recommended])} to spare.`,
+      );
+    }
+  }
+
+  if (goals.horizonYears > 1) {
+    warnings.push(
+      `Projection assumes the same income and expenses each year. Year-by-year depreciation is recalculated; §179 carryforwards are not modeled.`,
+    );
+  }
+  for (const y of projection) {
+    if (y.usesProxyTables) {
+      warnings.push(
+        `${y.year} uses ${y.year > 2026 ? "2026" : "2025"} tax tables as a proxy. Update tax-years.ts when IRS figures are published.`,
+      );
+    }
+  }
+  for (const w of baseBusiness(profile).depreciationWarnings) {
+    if (!warnings.includes(w)) warnings.push(w);
+  }
+
   return {
     profile,
     results,
@@ -547,6 +711,16 @@ export function runComparison(profile: AthleteProfile): ComparisonResult {
     recommendationReasons: reasons,
     planningTips: buildTips(profile, results),
     warnings,
+    goals,
+    nilRules: resolveNilRules(profile),
+    projection,
+    cumulativeAfterTaxCash: cumulative,
+    cumulativeWealth,
+    goalFit: {
+      cashNeed,
+      yearOneCoverage,
+      entitiesMeetingNeed,
+    },
   };
 }
 
