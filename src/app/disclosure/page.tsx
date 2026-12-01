@@ -110,6 +110,17 @@ export default function DisclosurePage() {
             after. Starr and Alex results did not change. Rob Year 1 and Year 2
             changed because of the corrected §179 and TY2026 rules.
           </li>
+          <li>
+            <strong className="text-foam">State tax pass (Dec 1):</strong>{" "}
+            User asked for the state-tax ideas to be built, including whether
+            Florida has rules for every state. AI replaced flat state rates with
+            2026 brackets for all 50 states and DC from Tax Foundation tables,
+            added state corporate tax, average local tax, nonresident brackets,
+            a state summary with sources, and a compare-states panel. AI also
+            fixed a double count of S-corp nonresident tax. Recommendations for
+            the six sample scenarios stayed the same; dollar results moved
+            slightly.
+          </li>
         </ol>
       </Section>
 
@@ -131,6 +142,7 @@ export default function DisclosurePage() {
               "Tax engine formulas: AI-coded from human case requirements + textbook/entity-choice logic; human directed scenarios and bonus-point goals.",
               "Case presets (Starr / Rob / Alex): AI encoded arithmetic from the PDF; human supplied the source case.",
               "Dec 1 update (hybrid): human selected the four improvement areas and asked for a change list; AI wrote the code and retrieved TY2026 IRS figures; the group still needs to check the figures against the IRS sources.",
+              "Dec 1 state tax pass (hybrid): human chose the state-tax ideas; AI pulled the 2026 state tables from Tax Foundation and wrote the data and engine changes. Notes marked not modeled are limits, not verified features; the group should check state figures before relying on them.",
               "README / submission packaging shaped for instructor evaluation.",
             ]}
           />

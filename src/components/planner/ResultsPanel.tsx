@@ -1,8 +1,15 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import type { ComparisonResult, ViewMode } from "@/lib/types";
 import { money, pct } from "@/lib/format";
-import { getState } from "@/lib/tax/state";
+import {
+  getState,
+  listStates,
+  STATE_DATA_AS_OF,
+  type StateTaxInfo,
+} from "@/lib/tax/state";
+import { runComparison } from "@/lib/tax/engine";
 import { ENTITY_LABELS } from "@/lib/tax/constants";
 import { ExportExcelButton } from "./ExportExcelButton";
 
@@ -180,7 +187,8 @@ export function ResultsPanel({
           ))}
         </ul>
         <p className="mt-4 text-xs text-muted">
-          Residency: {state.name} - {state.notes}
+          Residency: {state.name}. Details and rules are in the State tax
+          section below.
         </p>
       </div>
 
@@ -361,6 +369,8 @@ export function ResultsPanel({
         </p>
       </div>
 
+      <StateSection comparison={comparison} state={state} />
+
       <div className="grid gap-4 md:grid-cols-2">
         <div className="panel p-5">
           <h3 className="font-display text-lg text-foam">Planning tips</h3>
@@ -398,6 +408,176 @@ export function ResultsPanel({
         ))}
       </div>
     </section>
+  );
+}
+
+function StateSection({
+  comparison,
+  state,
+}: {
+  comparison: ComparisonResult;
+  state: StateTaxInfo;
+}) {
+  const defaultCompare = state.code === "FL" ? "CA" : "FL";
+  const [compareCode, setCompareCode] = useState(defaultCompare);
+  const compared = useMemo(
+    () =>
+      runComparison({
+        ...comparison.profile,
+        taxResidencyState: compareCode,
+      }),
+    [comparison.profile, compareCode],
+  );
+  const other = getState(compareCode);
+  const options = listStates().filter((s) => s.code !== state.code);
+
+  return (
+    <div className="panel space-y-6 p-5 sm:p-6">
+      <div>
+        <h3 className="font-display text-xl text-foam">
+          State tax: {state.name}
+        </h3>
+        <p className="mt-1 text-xs text-muted">
+          Rules as of {STATE_DATA_AS_OF}, with notes on what is not modeled.
+        </p>
+      </div>
+
+      <StateCard state={state} />
+
+      <div>
+        <h3 className="font-display text-lg text-foam">
+          Compare with another state
+        </h3>
+        <p className="mt-1 text-xs text-muted">
+          Same deals, same filing status, with only the tax residency changed.
+        </p>
+        <label className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted">
+          Compare to
+          <select
+            className="input-field max-w-xs"
+            value={compareCode}
+            onChange={(e) => setCompareCode(e.target.value)}
+          >
+            {options.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.name} {s.hasIncomeTax ? "" : "(no income tax)"}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-line text-xs uppercase tracking-wider text-muted">
+                <th className="py-2 pr-3 font-medium">Entity</th>
+                <th className="py-2 pr-3 font-medium">{state.code} (current)</th>
+                <th className="py-2 pr-3 font-medium">{compareCode}</th>
+                <th className="py-2 pr-3 font-medium">Difference</th>
+              </tr>
+            </thead>
+            <tbody className="text-foam">
+              {comparison.results.map((r) => {
+                const c = compared.results.find((x) => x.entity === r.entity)!;
+                const diff = c.afterTaxCash - r.afterTaxCash;
+                return (
+                  <tr key={r.entity} className="border-b border-line/60">
+                    <td className="py-2 pr-3 text-muted">{r.label}</td>
+                    <td className="py-2 pr-3">{money(r.afterTaxCash)}</td>
+                    <td className="py-2 pr-3">{money(c.afterTaxCash)}</td>
+                    <td
+                      className={`py-2 pr-3 font-semibold ${
+                        diff >= 0 ? "text-mint" : "text-coral"
+                      }`}
+                    >
+                      {diff >= 0 ? "+" : "-"}
+                      {money(Math.abs(diff))}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-sm text-muted">
+          Best structure in {other.name}:{" "}
+          <span className="text-foam">
+            {ENTITY_LABELS[compared.recommended]}
+          </span>
+          . Difference is year-1 after-tax cash versus your current residency.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function StateCard({ state }: { state: StateTaxInfo }) {
+  return (
+    <div className="grid gap-3 text-sm md:grid-cols-2">
+      <div className="rounded-xl border border-line p-4">
+        <p className="text-xs uppercase tracking-wider text-muted">
+          Individual income tax
+        </p>
+        <p className="mt-1 text-foam">{state.structureLabel}</p>
+        {state.hasIncomeTax ? (
+          <ul className="mt-2 space-y-1 text-xs text-muted">
+            <li>Top rate: {(state.individualRate * 100).toFixed(2)}%</li>
+            <li>
+              Standard deduction: {money(state.deductionSingle)} single /{" "}
+              {money(state.deductionMarried)} married
+            </li>
+            {state.localAvgPctOfAgi > 0 && (
+              <li>
+                Local income tax (statewide average):{" "}
+                {state.localAvgPctOfAgi}% of AGI
+              </li>
+            )}
+          </ul>
+        ) : (
+          <p className="mt-2 text-xs text-muted">No tax on wage income.</p>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-line p-4">
+        <p className="text-xs uppercase tracking-wider text-muted">
+          Business tax
+        </p>
+        <p className="mt-1 text-foam">
+          {state.corporateTopRate > 0
+            ? `Corporate income tax: ${(state.corporateTopRate * 100).toFixed(2)}% top rate`
+            : "No corporate income tax"}
+        </p>
+        <ul className="mt-2 space-y-1 text-xs text-muted">
+          {state.corporateNote && <li>{state.corporateNote}</li>}
+          {state.entityTaxNote && (
+            <li>Not modeled: {state.entityTaxNote}</li>
+          )}
+          {!state.corporateNote && !state.entityTaxNote && (
+            <li>No other business taxes flagged for this state.</li>
+          )}
+        </ul>
+      </div>
+
+      <div className="rounded-xl border border-line p-4 md:col-span-2">
+        <p className="text-xs uppercase tracking-wider text-muted">
+          Notes and source
+        </p>
+        <p className="mt-1 text-xs text-muted">{state.notes}</p>
+        <p className="mt-2 text-xs text-muted">
+          Source:{" "}
+          <a
+            className="text-mint underline underline-offset-2"
+            href={state.sourceUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Tax Foundation state individual income tax table
+          </a>{" "}
+          (as of {state.asOf}). Credits, phase-outs, and payroll taxes are not
+          modeled.
+        </p>
+      </div>
+    </div>
   );
 }
 

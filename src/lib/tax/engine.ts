@@ -14,7 +14,14 @@ import {
   selfEmploymentTax,
   standardDeduction,
 } from "./federal";
-import { estimateStateIncomeTax, getState } from "./state";
+import {
+  getState,
+  localIncomeTax,
+  nonresidentIncomeTax,
+  stateCorporateTax,
+  stateIncomeTax,
+  STATE_DATA_AS_OF,
+} from "./state";
 import { getTaxYearParams } from "./tax-years";
 import type {
   AthleteProfile,
@@ -77,23 +84,54 @@ function resolveNilRules(profile: AthleteProfile): NilRules {
 
 /**
  * Nonresident state tax on NIL income earned at appearances in other states.
- * Apportioned by each state's share of gross NIL income, applied to net business
- * income. The resident state's credit for taxes paid elsewhere is not modeled.
+ * Each state's share of gross NIL income is applied to net business income, and
+ * that state's own brackets and prorated standard deduction are used. Appearances
+ * in the same state are combined first. The resident state's credit for taxes
+ * paid elsewhere is not modeled.
  */
 function nonResidentStateTax(profile: AthleteProfile, netIncome: number): number {
   const rules = resolveNilRules(profile);
   const gross = sum(profile.incomes.map((i) => i.amount));
   if (gross <= 0 || netIncome <= 0) return 0;
-  return sum(
-    rules.outOfStateAppearances
-      .filter((a) => a.state && a.state !== profile.taxResidencyState)
-      .map((a) =>
-        estimateStateIncomeTax(
-          a.state,
-          netIncome * Math.min(1, Math.max(0, a.amount) / gross),
-        ),
-      ),
+  const shareByState = new Map<string, number>();
+  for (const a of rules.outOfStateAppearances) {
+    if (!a.state || a.state === profile.taxResidencyState) continue;
+    const share = Math.min(1, Math.max(0, a.amount) / gross);
+    shareByState.set(a.state, (shareByState.get(a.state) ?? 0) + share);
+  }
+  let total = 0;
+  for (const [state, share] of shareByState) {
+    total += nonresidentIncomeTax(
+      state,
+      profile.filingStatus,
+      netIncome * Math.min(1, share),
+      Math.min(1, share),
+    );
+  }
+  return total;
+}
+
+/** Resident state tax on household income (state deduction plus average local tax). */
+function householdStateTax(profile: AthleteProfile, agi: number): number {
+  const code = profile.taxResidencyState;
+  return (
+    stateIncomeTax(code, profile.filingStatus, agi) + localIncomeTax(code, agi)
   );
+}
+
+/**
+ * State tax attributable to NIL income: household state tax with the NIL income
+ * minus household state tax without it. This picks up the bracket and deduction
+ * effects of stacking NIL on top of other wages.
+ */
+function nilStateTax(
+  profile: AthleteProfile,
+  otherIncome: number,
+  nilIncome: number,
+): number {
+  const withNil = householdStateTax(profile, otherIncome + Math.max(0, nilIncome));
+  const withoutNil = householdStateTax(profile, otherIncome);
+  return Math.max(0, withNil - withoutNil);
 }
 
 function baseBusiness(profile: AthleteProfile) {
@@ -153,23 +191,25 @@ function calcPassThrough(
     otherWages + Math.max(0, base.netBusinessIncome) * 0.9235,
     profile.filingStatus,
   );
-  const residentStateTax = estimateStateIncomeTax(
-    profile.taxResidencyState,
-    taxableIncome,
+  const nilState = nilStateTax(
+    profile,
+    otherWages,
+    Math.max(0, base.netBusinessIncome - halfSE),
   );
   const nonResState = nonResidentStateTax(
     profile,
     Math.max(0, base.netBusinessIncome),
   );
-  const stateIncomeTax = residentStateTax + nonResState;
+  const stateIncomeTax = nilState + nonResState;
 
-  // Share of federal/state/Medicare tax attributable to NIL profit (vs. other wages)
+  // Share of federal/Medicare tax attributable to NIL profit (vs. other wages).
+  // State tax is already computed as the NIL-attributable amount.
   const nilShareOfAgi =
     agiBefore > 0
       ? Math.max(0, base.netBusinessIncome - halfSE) / agiBefore
       : 1;
   const incomeTaxOnNil =
-    (federalIncomeTax + stateIncomeTax + addMed) * nilShareOfAgi + se.total;
+    (federalIncomeTax + addMed) * nilShareOfAgi + se.total + stateIncomeTax;
   const afterTaxCash =
     base.netBusinessIncome * profile.distributionRate - incomeTaxOnNil;
 
@@ -198,6 +238,7 @@ function calcPassThrough(
     passThroughIncome: base.netBusinessIncome,
     corporateTaxableIncome: 0,
     corporateTax: 0,
+    stateCorporateTax: 0,
     dividends: 0,
     retainedEarnings: Math.max(0, base.netBusinessIncome) * (1 - profile.distributionRate),
     qbiDeduction: qbi,
@@ -263,24 +304,24 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
     salary + profile.otherWages + profile.spouseWages,
     profile.filingStatus,
   );
-  const residentStateTax = estimateStateIncomeTax(
-    profile.taxResidencyState,
-    taxableIncome,
-  );
-  const nonResState = nonResidentStateTax(profile, Math.max(0, passThrough));
-  const stateIncomeTax = residentStateTax + nonResState;
-
+  const otherIncome = profile.otherWages + profile.spouseWages;
   const distributions = Math.max(0, passThrough) * profile.distributionRate;
   const nilOrdinary = salary + Math.max(passThrough, 0);
+  const nilState = nilStateTax(profile, otherIncome, nilOrdinary);
+  const nonResState = nonResidentStateTax(profile, Math.max(0, passThrough));
+  const stateIncomeTax = nilState + nonResState;
+
   const nilShare = agiCorrect > 0 ? nilOrdinary / agiCorrect : 1;
   const nilPersonalTax =
-    (federalIncomeTax + stateIncomeTax + addMed) * nilShare +
-    employeePayrollTax;
+    (federalIncomeTax + addMed) * nilShare +
+    employeePayrollTax +
+    stateIncomeTax;
   const afterTaxCash =
     salary -
     employeePayrollTax +
     distributions -
-    (federalIncomeTax + stateIncomeTax + addMed) * nilShare;
+    (federalIncomeTax + addMed) * nilShare -
+    stateIncomeTax;
 
   const totalTaxOnNil = nilPersonalTax + employerPayrollTax;
 
@@ -299,6 +340,7 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
     passThroughIncome: passThrough,
     corporateTaxableIncome: 0,
     corporateTax: 0,
+    stateCorporateTax: 0,
     dividends: distributions,
     retainedEarnings: Math.max(0, passThrough) * (1 - profile.distributionRate),
     qbiDeduction: qbi,
@@ -309,7 +351,7 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
     niit: 0,
     stateIncomeTax,
     totalTax: totalTaxOnNil,
-    afterTaxCash: afterTaxCash - nonResState,
+    afterTaxCash,
     effectiveRate:
       base.netBusinessIncome > 0 ? totalTaxOnNil / base.netBusinessIncome : 0,
     forms: [
@@ -342,7 +384,12 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     0,
     base.netBusinessIncome - salary - employerPayrollTax,
   );
-  const corporateTax = corporateTaxableIncome * CORP_TAX_RATE;
+  const federalCorpTax = corporateTaxableIncome * CORP_TAX_RATE;
+  const stateCorpTax = stateCorporateTax(
+    profile.taxResidencyState,
+    corporateTaxableIncome,
+  );
+  const corporateTax = federalCorpTax + stateCorpTax;
   const afterCorpEarnings = corporateTaxableIncome - corporateTax;
   const dividends = afterCorpEarnings * profile.distributionRate;
 
@@ -374,9 +421,10 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
   // Share of ordinary tax attributable to salary (vs. other household wages)
   const fitOnSalaryShare =
     ordinaryAgi > 0 ? ordinaryTax * (salary / ordinaryAgi) : 0;
-  const salaryState = estimateStateIncomeTax(profile.taxResidencyState, salary);
-  const divState = estimateStateIncomeTax(profile.taxResidencyState, dividends);
+  const otherIncome = profile.otherWages + profile.spouseWages;
+  const nilState = nilStateTax(profile, otherIncome, salary + dividends);
   const nonResState = nonResidentStateTax(profile, salary);
+  const stateIncomeTax = nilState + nonResState;
   const addMedNil =
     additionalMedicareTax(
       salary + profile.otherWages + profile.spouseWages,
@@ -391,25 +439,21 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     salary -
     employeePayrollTax -
     fitOnSalaryShare -
-    salaryState -
     addMedNil +
     dividends -
     divTax -
     niit -
-    divState -
-    nonResState;
+    stateIncomeTax;
 
   const totalTaxOnNil =
     corporateTax +
     employerPayrollTax +
     employeePayrollTax +
     fitOnSalaryShare +
-    salaryState +
-    nonResState +
     addMedNil +
     divTax +
     niit +
-    divState;
+    stateIncomeTax;
 
   return {
     entity: "c_corp",
@@ -426,6 +470,7 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     passThroughIncome: 0,
     corporateTaxableIncome,
     corporateTax,
+    stateCorporateTax: stateCorpTax,
     dividends,
     retainedEarnings: afterCorpEarnings - dividends,
     qbiDeduction: 0,
@@ -434,7 +479,7 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     federalIncomeTax,
     additionalMedicareTax: addMedNil,
     niit,
-    stateIncomeTax: salaryState + divState + nonResState,
+    stateIncomeTax,
     totalTax: totalTaxOnNil,
     afterTaxCash,
     effectiveRate:
@@ -447,7 +492,7 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
       "Payroll filings",
     ],
     highlights: [
-      "21% flat corporate tax, then tax again on dividends (double taxation).",
+      "21% federal corporate tax plus any state corporate tax, then tax again on dividends (double taxation).",
       "No QBI deduction at the shareholder level for C-corp earnings.",
       "Can retain earnings inside the corp (lower distribution rate) for long-term planning.",
     ],
@@ -472,7 +517,7 @@ function buildTips(profile: AthleteProfile, results: EntityResult[]): string[] {
     );
   } else {
     tips.push(
-      `${state.name} individual tax modeled at ~${(state.individualRate * 100).toFixed(2)}%. Confirm domicile vs. school-state sourcing rules.`,
+      `${state.name} individual tax uses ${state.structureLabel.toLowerCase()} brackets (top rate ${(state.individualRate * 100).toFixed(2)}%) after the state standard deduction. Confirm domicile vs. school-state sourcing rules.`,
     );
   }
 
@@ -488,6 +533,14 @@ function buildTips(profile: AthleteProfile, results: EntityResult[]): string[] {
     tips.push(
       `Out-of-state appearances in ${nonResidentStates.join(", ")} are taxed as nonresident income. Check each state's rules and whether your resident state gives a credit.`,
     );
+    for (const code of nonResidentStates) {
+      const other = getState(code);
+      if (!other.hasIncomeTax) {
+        tips.push(
+          `${other.name} has no individual income tax, so appearances there add no state income tax.`,
+        );
+      }
+    }
   }
 
   const best = [...results].sort((a, b) => b.afterTaxCash - a.afterTaxCash)[0];
@@ -702,6 +755,24 @@ export function runComparison(profile: AthleteProfile): ComparisonResult {
   }
   for (const w of baseBusiness(profile).depreciationWarnings) {
     if (!warnings.includes(w)) warnings.push(w);
+  }
+
+  const residentState = getState(profile.taxResidencyState);
+  if (profile.taxYear !== 2026) {
+    warnings.push(
+      `State tax tables are as of ${STATE_DATA_AS_OF}. Figures for TY${profile.taxYear} are estimates.`,
+    );
+  }
+  if (residentState.localAvgPctOfAgi > 0) {
+    warnings.push(
+      `${residentState.name} local income tax uses a statewide average (${residentState.localAvgPctOfAgi}% of AGI). City or county rates vary.`,
+    );
+  }
+  if (residentState.entityTaxNote) {
+    warnings.push(`${residentState.name} business tax not modeled: ${residentState.entityTaxNote}`);
+  }
+  if (residentState.corporateNote) {
+    warnings.push(`${residentState.name} corporate note: ${residentState.corporateNote}`);
   }
 
   return {

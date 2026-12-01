@@ -678,7 +678,7 @@ function OutOfStateEditor({
             >
               {states.map((s) => (
                 <option key={s.code} value={s.code}>
-                  {s.name}
+                  {s.name} {s.hasIncomeTax ? "" : "(no income tax)"}
                 </option>
               ))}
             </select>

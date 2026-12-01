@@ -113,6 +113,8 @@ export interface EntityResult {
   passThroughIncome: number;
   corporateTaxableIncome: number;
   corporateTax: number;
+  /** State corporate income tax included in corporateTax (resident state only) */
+  stateCorporateTax: number;
   dividends: number;
   /** Profit kept in the business after entity-level tax (not cash to the athlete) */
   retainedEarnings: number;
