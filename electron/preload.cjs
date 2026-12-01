@@ -8,10 +8,15 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("nilDesktop", {
   isDesktop: true,
+  platform: process.platform,
   windowControl: (action) => ipcRenderer.send("nil-window-control", action),
 });
 
-// Mark the page so desktop-only styling (hidden scrollbar, draggable header) applies.
+// Mark the page so desktop-only styling applies (hidden scrollbar, draggable header).
+// On macOS the class also reserves room for the native window buttons.
 window.addEventListener("DOMContentLoaded", () => {
   document.documentElement.classList.add("nil-desktop");
+  if (process.platform === "darwin") {
+    document.documentElement.classList.add("nil-mac");
+  }
 });

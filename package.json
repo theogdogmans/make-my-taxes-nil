@@ -16,7 +16,8 @@
     "desktop:build": "cross-env NIL_DESKTOP=1 next build",
     "desktop": "npm run desktop:build && electron .",
     "desktop:pack": "npm run desktop:build && electron-builder --win",
-    "desktop:dir": "npm run desktop:build && electron-builder --win --dir"
+    "desktop:dir": "npm run desktop:build && electron-builder --win --dir",
+    "desktop:mac": "npm run desktop:build && electron-builder --mac dmg --universal"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
@@ -77,6 +78,21 @@
     },
     "portable": {
       "artifactName": "NIL-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.education",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["universal"]
+        }
+      ],
+      "artifactName": "NIL-Mac-${version}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "NIL-Mac-${version}.${ext}"
     }
   }
 }

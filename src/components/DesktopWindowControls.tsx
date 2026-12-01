@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 type NilDesktopApi = {
   isDesktop: true;
+  platform: string;
   windowControl: (action: "minimize" | "maximize" | "close") => void;
 };
 
@@ -24,7 +25,8 @@ export function DesktopWindowControls() {
     if (window.nilDesktop?.isDesktop) setApi(window.nilDesktop);
   }, []);
 
-  if (!api) return null;
+  // macOS uses its own window buttons, so only Windows draws these.
+  if (!api || api.platform !== "win32") return null;
 
   const btn =
     "flex h-10 w-12 items-center justify-center text-muted transition hover:bg-mint/10 hover:text-foam";

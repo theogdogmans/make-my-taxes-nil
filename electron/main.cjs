@@ -10,7 +10,17 @@ const path = require("path");
 const fs = require("fs");
 const { pathToFileURL } = require("url");
 
+const IS_MAC = process.platform === "darwin";
 const APP_SCHEME = "app";
+
+function buildMacMenu() {
+  return Menu.buildFromTemplate([
+    { role: "appMenu" },
+    { role: "editMenu" },
+    { role: "viewMenu" },
+    { role: "windowMenu" },
+  ]);
+}
 const APP_HOST = "nil";
 const START_URL = `${APP_SCHEME}://${APP_HOST}/`;
 
@@ -91,8 +101,11 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: "#071018",
     title: "NIL - Make My Taxes NIL",
-    // No Windows title bar: the app header is the top bar and handles dragging.
-    frame: false,
+    // Windows: no title bar, the app header is the top bar and handles dragging.
+    // macOS: keep the native window buttons (traffic lights) over the header.
+    ...(IS_MAC
+      ? { titleBarStyle: "hidden", trafficLightPosition: { x: 16, y: 18 } }
+      : { frame: false }),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -137,7 +150,9 @@ if (!gotLock) {
       app.quit();
       return;
     }
-    Menu.setApplicationMenu(null);
+    // Windows keeps the menu hidden. macOS needs a standard menu so that
+    // Copy / Paste and Cmd+Q work in the app.
+    Menu.setApplicationMenu(IS_MAC ? buildMacMenu() : null);
     registerAppProtocol();
     setupDownloads();
     createWindow();

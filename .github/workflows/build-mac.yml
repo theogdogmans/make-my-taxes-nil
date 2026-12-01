@@ -1,0 +1,30 @@
+name: Build Mac app
+
+# Builds the macOS installer (.dmg) on a real Mac. Windows cannot build Mac apps.
+# Run it from the Actions tab (Run workflow) or with: gh workflow run build-mac.yml
+on:
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Build the Mac installer
+        run: npm run desktop:mac
+
+      - name: Keep the installer as a download
+        uses: actions/upload-artifact@v4
+        with:
+          name: NIL-Mac
+          path: dist-desktop/NIL-Mac-*.dmg
+          retention-days: 14

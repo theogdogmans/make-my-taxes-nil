@@ -248,6 +248,12 @@ html.nil-desktop header .nil-header-inner {
   padding-right: 12.5rem;
 }
 
+/* macOS: leave room on the left for the native traffic-light buttons. */
+html.nil-mac header .nil-header-inner {
+  padding-left: 5.5rem;
+  padding-right: 1.25rem;
+}
+
 @media print {
   body::before,
   body::after {
