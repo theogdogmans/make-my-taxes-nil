@@ -19,16 +19,20 @@ Repository: https://github.com/theogdogmans/make-my-taxes-nil
 ```text
 Set up the NIL desktop app on this Windows computer and open it for me.
 
+This computer runs PowerShell. Use the PowerShell commands below exactly as written.
+Use npm.cmd (not npm) because PowerShell can block npm.ps1.
+
 1. Clone the repo into my user folder:
-   cd %USERPROFILE%
+   cd $env:USERPROFILE
    git clone -b desktop-app https://github.com/theogdogmans/make-my-taxes-nil.git
    (If GitHub asks me to sign in, help me sign in. The repo is private and my GitHub account must be a collaborator.)
-2. cd make-my-taxes-nil
+2. cd $env:USERPROFILE\make-my-taxes-nil
 3. Install dependencies, including dev tools and the Electron app runtime:
-   npm install --include=dev
+   npm.cmd install --include=dev
 4. Build the Windows program (takes a few minutes):
-   npm run desktop:pack
-5. Create the Desktop shortcut by running "Create Desktop Shortcut.bat" in this folder.
+   npm.cmd run desktop:pack
+5. Create the Desktop shortcut by running the batch file in this folder:
+   cmd /c "Create Desktop Shortcut.bat"
 6. Confirm "NIL Make My Taxes NIL" is on my Desktop, then open it by double-clicking it.
 7. Tell me when the NIL window is open. If any step fails, read the error, fix it, and continue. The troubleshooting section of README.md lists common fixes.
 Do not run npm run dev, do not open a browser, and do not change the master branch.
