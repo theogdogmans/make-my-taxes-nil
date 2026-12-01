@@ -668,7 +668,7 @@ function OutOfStateEditor({
         {rows.map((row, idx) => (
           <div key={row.id} className="flex gap-2">
             <select
-              className="input-field w-44"
+              className="input-field shrink-0 basis-44"
               value={row.state}
               onChange={(e) => {
                 const next = [...rows];
@@ -685,7 +685,7 @@ function OutOfStateEditor({
             <input
               type="number"
               min={0}
-              className="input-field w-32"
+              className="input-field shrink-0 basis-32"
               value={row.amount}
               onChange={(e) => {
                 const next = [...rows];
@@ -758,7 +758,7 @@ function LineEditor<T extends { id: string; label: string; amount: number }>({
         {rows.map((row, idx) => (
           <div key={row.id} className="flex gap-2">
             <input
-              className="input-field flex-1"
+              className="input-field min-w-0 flex-1"
               value={row.label}
               onChange={(e) => {
                 const next = [...rows];
@@ -768,7 +768,7 @@ function LineEditor<T extends { id: string; label: string; amount: number }>({
             />
             <input
               type="number"
-              className="input-field w-32"
+              className="input-field shrink-0 basis-32"
               value={row.amount}
               onChange={(e) => {
                 const next = [...rows];
