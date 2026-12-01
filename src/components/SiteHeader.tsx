@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { DesktopWindowControls } from "@/components/DesktopWindowControls";
 
 const links = [
   { href: "/choosing-a-school", label: "Choosing a School" },
@@ -16,7 +17,9 @@ export function SiteHeader() {
 
   return (
     <header className="no-print sticky top-0 z-40 border-b border-line/80 bg-ink/80 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4">
+      {/* Desktop only: right padding keeps nav clear of the window buttons */}
+      <div className="nil-header-inner mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4">
+        <DesktopWindowControls />
         <Link href="/" className="group flex items-baseline gap-2">
           <span className="font-display text-2xl font-extrabold tracking-tight text-foam">
             NIL

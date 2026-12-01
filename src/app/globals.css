@@ -221,6 +221,33 @@ h3,
   background: rgba(61, 255, 181, 0.06);
 }
 
+/* Desktop app only (class added by electron/preload.cjs).
+   Hides the page scrollbar (wheel and keyboard scrolling still work),
+   makes the header draggable like a native title bar, and keeps buttons clickable. */
+html.nil-desktop {
+  scrollbar-width: none;
+}
+
+html.nil-desktop::-webkit-scrollbar {
+  display: none;
+}
+
+html.nil-desktop header {
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+
+html.nil-desktop header a,
+html.nil-desktop header button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html.nil-desktop header .nil-header-inner {
+  padding-right: 12.5rem;
+}
+
 @media print {
   body::before,
   body::after {

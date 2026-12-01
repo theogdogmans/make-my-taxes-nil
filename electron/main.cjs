@@ -5,7 +5,7 @@
  * This process opens a native application window and serves those files through
  * an internal app:// protocol. There is no web server, no port, and no browser.
  */
-const { app, BrowserWindow, protocol, net, dialog, session, Menu } = require("electron");
+const { app, BrowserWindow, protocol, net, dialog, session, Menu, ipcMain } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { pathToFileURL } = require("url");
@@ -69,6 +69,20 @@ function setupDownloads() {
   });
 }
 
+// Window buttons drawn inside the app header (no Windows title bar).
+const WINDOW_ACTIONS = new Set(["minimize", "maximize", "close"]);
+ipcMain.on("nil-window-control", (event, action) => {
+  if (!WINDOW_ACTIONS.has(action)) return;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return;
+  if (action === "minimize") win.minimize();
+  if (action === "maximize") {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  }
+  if (action === "close") win.close();
+});
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -77,9 +91,12 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: "#071018",
     title: "NIL - Make My Taxes NIL",
+    // No Windows title bar: the app header is the top bar and handles dragging.
+    frame: false,
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
