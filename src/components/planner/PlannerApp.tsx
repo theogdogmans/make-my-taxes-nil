@@ -1,0 +1,569 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { blankProfile, findVariant, SCENARIOS } from "@/lib/scenarios";
+import { runComparison } from "@/lib/tax/engine";
+import { listStates } from "@/lib/tax/state";
+import type { AthleteProfile, ViewMode } from "@/lib/types";
+import { money, pct } from "@/lib/format";
+import { ResultsPanel } from "./ResultsPanel";
+import { ExportExcelButton } from "./ExportExcelButton";
+
+const states = listStates();
+
+function uid() {
+  return Math.random().toString(36).slice(2, 9);
+}
+
+export function PlannerApp() {
+  const [mode, setMode] = useState<ViewMode>("advisor");
+  const [profile, setProfile] = useState<AthleteProfile>(
+    () => findVariant("starr-50") ?? blankProfile(),
+  );
+  const [activeVariant, setActiveVariant] = useState("starr-50");
+
+  const comparison = useMemo(() => runComparison(profile), [profile]);
+
+  function loadVariant(id: string) {
+    const p = findVariant(id);
+    if (!p) return;
+    setActiveVariant(id);
+    setProfile(p);
+  }
+
+  function update<K extends keyof AthleteProfile>(
+    key: K,
+    value: AthleteProfile[K],
+  ) {
+    setActiveVariant("custom");
+    setProfile((prev) => ({ ...prev, [key]: value }));
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl px-5 py-10">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-mint">
+            Workspace
+          </p>
+          <h1 className="font-display mt-2 text-4xl font-extrabold text-foam sm:text-5xl">
+            NIL tax planner
+          </h1>
+          <p className="mt-3 max-w-2xl text-muted">
+            Load a case athlete or build a custom fact pattern. Flip between
+            Advisor and Athlete views without losing your numbers.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-full border border-line bg-panel/80 p-1">
+            {(
+              [
+                ["advisor", "Advisor"],
+                ["athlete", "Athlete"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMode(id)}
+                className={`rounded-full px-5 py-2 text-sm font-semibold transition ${
+                  mode === id
+                    ? "bg-mint text-ink"
+                    : "text-muted hover:text-foam"
+                }`}
+              >
+                {label} view
+              </button>
+            ))}
+          </div>
+          <ExportExcelButton
+            comparison={comparison}
+            mode={mode}
+            variant="primary"
+          />
+        </div>
+      </div>
+
+      <div className="no-print mt-8 flex gap-3 overflow-x-auto pb-2">
+        {SCENARIOS.map((s) => (
+          <div key={s.id} className="panel min-w-[240px] flex-1 p-4">
+            <p className="text-xs uppercase tracking-[0.16em] text-muted">
+              {s.sport}
+            </p>
+            <h2 className="font-display mt-1 text-xl text-foam">
+              {s.athleteName}
+            </h2>
+            <p className="mt-1 text-xs text-muted">{s.tagline}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {s.variants.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => loadVariant(v.id)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                    activeVariant === v.id
+                      ? "bg-mint text-ink"
+                      : "border border-line text-muted hover:border-mint/40 hover:text-foam"
+                  }`}
+                  title={v.description}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveVariant("custom");
+            setProfile(blankProfile());
+          }}
+          className="panel min-w-[180px] p-4 text-left transition hover:border-mint/40"
+        >
+          <p className="text-xs uppercase tracking-[0.16em] text-muted">New</p>
+          <h2 className="font-display mt-1 text-xl text-foam">
+            Custom athlete
+          </h2>
+          <p className="mt-1 text-xs text-muted">Blank fact pattern</p>
+        </button>
+      </div>
+
+      <div className="mt-8 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
+        <section
+          className={`panel p-5 sm:p-6 ${mode === "athlete" ? "opacity-95" : ""}`}
+        >
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h2 className="font-display text-2xl font-bold text-foam">
+              {mode === "advisor" ? "Client inputs" : "Your details"}
+            </h2>
+            <ExportExcelButton comparison={comparison} mode={mode} />
+          </div>
+
+          {mode === "athlete" ? (
+            <AthleteReadableInputs profile={profile} />
+          ) : (
+            <AdvisorForm
+              profile={profile}
+              update={update}
+              setProfile={setProfile}
+            />
+          )}
+        </section>
+
+        <ResultsPanel comparison={comparison} mode={mode} />
+      </div>
+    </div>
+  );
+}
+
+function AthleteReadableInputs({ profile }: { profile: AthleteProfile }) {
+  const gross = profile.incomes.reduce((s, i) => s + i.amount, 0);
+  const expenses = profile.expenses.reduce((s, e) => s + e.amount, 0);
+  return (
+    <div className="space-y-4 text-sm">
+      <p className="rounded-xl bg-mint/10 px-4 py-3 text-foam">
+        Hey {profile.name.split(" ")[0]} - here&apos;s what we&apos;re modeling.
+        Ask your advisor if anything looks off.
+      </p>
+      <dl className="grid grid-cols-2 gap-3">
+        <Stat label="Sport" value={profile.sport || "-"} />
+        <Stat label="School" value={profile.school || "-"} />
+        <Stat label="Tax home state" value={profile.taxResidencyState} />
+        <Stat
+          label="Filing status"
+          value={
+            profile.filingStatus === "mfj" ? "Married filing jointly" : "Single"
+          }
+        />
+        <Stat label="NIL / business income" value={money(gross)} />
+        <Stat label="Expenses (cash)" value={money(expenses)} />
+        <Stat
+          label="Cash you want out"
+          value={`${Math.round(profile.distributionRate * 100)}% of earnings`}
+        />
+        <Stat
+          label="If incorporated, salary"
+          value={`${Math.round(profile.salaryPercentOfGross * 100)}% of gross`}
+        />
+      </dl>
+      {profile.notes && (
+        <p className="border-t border-line pt-4 text-muted">{profile.notes}</p>
+      )}
+      <p className="text-xs text-muted">
+        Switch to Advisor view to edit numbers. Results on the right update
+        live.
+      </p>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-line bg-ink/40 px-3 py-3">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-1 font-semibold text-foam">{value}</dd>
+    </div>
+  );
+}
+
+function AdvisorForm({
+  profile,
+  update,
+  setProfile,
+}: {
+  profile: AthleteProfile;
+  update: <K extends keyof AthleteProfile>(
+    key: K,
+    value: AthleteProfile[K],
+  ) => void;
+  setProfile: React.Dispatch<React.SetStateAction<AthleteProfile>>;
+}) {
+  return (
+    <div className="space-y-6 text-sm">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Athlete name">
+          <input
+            className="input-field"
+            value={profile.name}
+            onChange={(e) => update("name", e.target.value)}
+          />
+        </Field>
+        <Field label="Sport">
+          <input
+            className="input-field"
+            value={profile.sport}
+            onChange={(e) => update("sport", e.target.value)}
+          />
+        </Field>
+        <Field label="School">
+          <input
+            className="input-field"
+            value={profile.school}
+            onChange={(e) => update("school", e.target.value)}
+          />
+        </Field>
+        <Field label="Age">
+          <input
+            type="number"
+            className="input-field"
+            value={profile.age}
+            onChange={(e) => update("age", Number(e.target.value))}
+          />
+        </Field>
+        <Field label="Tax residency state">
+          <select
+            className="input-field"
+            value={profile.taxResidencyState}
+            onChange={(e) => update("taxResidencyState", e.target.value)}
+          >
+            {states.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.name} {s.hasIncomeTax ? "" : "(no income tax)"}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Filing status">
+          <select
+            className="input-field"
+            value={profile.filingStatus}
+            onChange={(e) =>
+              update(
+                "filingStatus",
+                e.target.value as AthleteProfile["filingStatus"],
+              )
+            }
+          >
+            <option value="single">Single</option>
+            <option value="mfj">Married filing jointly</option>
+            <option value="hoh">Head of household</option>
+            <option value="mfs">Married filing separately</option>
+          </select>
+        </Field>
+        <Field label="Spouse wages">
+          <input
+            type="number"
+            className="input-field"
+            value={profile.spouseWages}
+            onChange={(e) => update("spouseWages", Number(e.target.value))}
+          />
+        </Field>
+        <Field label="Other wages (non-NIL)">
+          <input
+            type="number"
+            className="input-field"
+            value={profile.otherWages}
+            onChange={(e) => update("otherWages", Number(e.target.value))}
+          />
+        </Field>
+        <Field label="Distribution rate">
+          <input
+            type="number"
+            min={0}
+            max={1}
+            step={0.05}
+            className="input-field"
+            value={profile.distributionRate}
+            onChange={(e) => update("distributionRate", Number(e.target.value))}
+          />
+          <p className="mt-1 text-xs text-muted">
+            {pct(profile.distributionRate, 0)} of available earnings withdrawn
+          </p>
+        </Field>
+        <Field label="Salary % of gross (if corp)">
+          <input
+            type="number"
+            min={0}
+            max={1}
+            step={0.05}
+            className="input-field"
+            value={profile.salaryPercentOfGross}
+            onChange={(e) =>
+              update("salaryPercentOfGross", Number(e.target.value))
+            }
+          />
+        </Field>
+        <Field label="Depreciation method">
+          <select
+            className="input-field"
+            value={profile.depreciationMethod}
+            onChange={(e) =>
+              update(
+                "depreciationMethod",
+                e.target.value as AthleteProfile["depreciationMethod"],
+              )
+            }
+          >
+            <option value="none">None</option>
+            <option value="section179">Section 179</option>
+            <option value="bonus">Bonus + MACRS</option>
+            <option value="macrs">MACRS only</option>
+          </select>
+        </Field>
+        <Field label="Tax year">
+          <input
+            type="number"
+            className="input-field"
+            value={profile.taxYear}
+            onChange={(e) => update("taxYear", Number(e.target.value))}
+          />
+        </Field>
+      </div>
+
+      <LineEditor
+        title="Income lines (cash + FMV)"
+        rows={profile.incomes}
+        onChange={(incomes) =>
+          setProfile((p) => ({ ...p, incomes, scenarioVariant: "custom" }))
+        }
+        addLabel="Add income"
+        makeRow={() => ({
+          id: uid(),
+          label: "New income",
+          amount: 0,
+          isNonCash: false,
+        })}
+      />
+
+      <LineEditor
+        title="Expenses"
+        rows={profile.expenses}
+        onChange={(expenses) =>
+          setProfile((p) => ({ ...p, expenses, scenarioVariant: "custom" }))
+        }
+        addLabel="Add expense"
+        makeRow={() => ({ id: uid(), label: "New expense", amount: 0 })}
+      />
+
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <h3 className="font-semibold text-foam">Depreciable assets</h3>
+          <button
+            type="button"
+            className="text-xs font-semibold text-mint"
+            onClick={() =>
+              setProfile((p) => ({
+                ...p,
+                scenarioVariant: "custom",
+                assets: [
+                  ...p.assets,
+                  {
+                    id: uid(),
+                    label: "New asset",
+                    cost: 0,
+                    recoveryYears: 7,
+                    placedInServiceYear: p.taxYear,
+                  },
+                ],
+              }))
+            }
+          >
+            + Add asset
+          </button>
+        </div>
+        <div className="space-y-2">
+          {profile.assets.map((a, idx) => (
+            <div
+              key={a.id}
+              className="grid grid-cols-2 gap-2 rounded-xl border border-line p-3 sm:grid-cols-5"
+            >
+              <input
+                className="input-field sm:col-span-2"
+                value={a.label}
+                onChange={(e) => {
+                  const assets = [...profile.assets];
+                  assets[idx] = { ...a, label: e.target.value };
+                  setProfile((p) => ({
+                    ...p,
+                    assets,
+                    scenarioVariant: "custom",
+                  }));
+                }}
+              />
+              <input
+                type="number"
+                className="input-field"
+                value={a.cost}
+                onChange={(e) => {
+                  const assets = [...profile.assets];
+                  assets[idx] = { ...a, cost: Number(e.target.value) };
+                  setProfile((p) => ({
+                    ...p,
+                    assets,
+                    scenarioVariant: "custom",
+                  }));
+                }}
+              />
+              <select
+                className="input-field"
+                value={a.recoveryYears}
+                onChange={(e) => {
+                  const assets = [...profile.assets];
+                  assets[idx] = {
+                    ...a,
+                    recoveryYears: Number(e.target.value),
+                  };
+                  setProfile((p) => ({
+                    ...p,
+                    assets,
+                    scenarioVariant: "custom",
+                  }));
+                }}
+              >
+                {[5, 7, 15, 39].map((y) => (
+                  <option key={y} value={y}>
+                    {y}-yr
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="text-xs text-coral"
+                onClick={() =>
+                  setProfile((p) => ({
+                    ...p,
+                    scenarioVariant: "custom",
+                    assets: p.assets.filter((x) => x.id !== a.id),
+                  }))
+                }
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+          {profile.assets.length === 0 && (
+            <p className="text-xs text-muted">No assets - skip depreciation.</p>
+          )}
+        </div>
+      </div>
+
+      <Field label="Advisor notes">
+        <textarea
+          className="input-field min-h-[80px]"
+          value={profile.notes ?? ""}
+          onChange={(e) => update("notes", e.target.value)}
+        />
+      </Field>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-xs font-medium text-muted">
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function LineEditor<T extends { id: string; label: string; amount: number }>({
+  title,
+  rows,
+  onChange,
+  addLabel,
+  makeRow,
+}: {
+  title: string;
+  rows: T[];
+  onChange: (rows: T[]) => void;
+  addLabel: string;
+  makeRow: () => T;
+}) {
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="font-semibold text-foam">{title}</h3>
+        <button
+          type="button"
+          className="text-xs font-semibold text-mint"
+          onClick={() => onChange([...rows, makeRow()])}
+        >
+          + {addLabel}
+        </button>
+      </div>
+      <div className="space-y-2">
+        {rows.map((row, idx) => (
+          <div key={row.id} className="flex gap-2">
+            <input
+              className="input-field flex-1"
+              value={row.label}
+              onChange={(e) => {
+                const next = [...rows];
+                next[idx] = { ...row, label: e.target.value };
+                onChange(next);
+              }}
+            />
+            <input
+              type="number"
+              className="input-field w-32"
+              value={row.amount}
+              onChange={(e) => {
+                const next = [...rows];
+                next[idx] = { ...row, amount: Number(e.target.value) };
+                onChange(next);
+              }}
+            />
+            <button
+              type="button"
+              className="px-2 text-xs text-coral"
+              onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
