@@ -17,7 +17,7 @@
     "desktop": "npm run desktop:build && electron .",
     "desktop:pack": "npm run desktop:build && electron-builder --win",
     "desktop:dir": "npm run desktop:build && electron-builder --win --dir",
-    "desktop:mac": "npm run desktop:build && electron-builder --mac dmg --universal"
+    "desktop:mac": "npm run desktop:build && electron-builder --mac dmg --universal --publish never"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
