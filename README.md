@@ -101,6 +101,18 @@ Double-click **NIL Make My Taxes NIL** on your Desktop. The NIL window opens by 
 
 ---
 
+## Install on a Mac (free download, no setup)
+
+Download **[NIL-Mac-0.1.0.dmg](https://github.com/theogdogmans/nil-downloads/releases/latest/download/NIL-Mac-0.1.0.dmg)**. Works on Apple Silicon and Intel Macs (macOS 11 or newer).
+
+1. Open the downloaded `NIL-Mac-0.1.0.dmg`.
+2. Drag **NIL Make My Taxes NIL** into the **Applications** folder.
+3. Open Applications, **right-click** (or Control-click) **NIL Make My Taxes NIL**, choose **Open**, then click **Open** again. Do this only the first time.
+
+If macOS still blocks it, open **System Settings > Privacy & Security**, scroll to the message about NIL, and click **Open Anyway**. The app is not notarized by Apple yet, which is why macOS asks.
+
+To build the Mac app yourself, run the **Build Mac app** workflow on the Actions tab (or `npm run desktop:mac` on a Mac). Windows cannot build Mac apps.
+
 ## Opening NIL later
 
 - **Desktop shortcut:** double-click **NIL Make My Taxes NIL** on your Desktop.
