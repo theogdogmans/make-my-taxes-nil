@@ -32,6 +32,13 @@ export default function HomePage() {
               >
                 Download for Windows
               </a>
+              <a
+                href="https://github.com/theogdogmans/nil-downloads/releases/latest/download/NIL-Mac-0.1.0.dmg"
+                className="btn-ghost"
+                download
+              >
+                Download for Mac
+              </a>
             </div>
           </div>
 
