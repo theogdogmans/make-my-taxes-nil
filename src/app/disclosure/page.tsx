@@ -121,6 +121,17 @@ export default function DisclosurePage() {
             the six sample scenarios stayed the same; dollar results moved
             slightly.
           </li>
+          <li>
+            <strong className="text-foam">School and NIL law pages (Dec 1):</strong>{" "}
+            User asked for a page to compare states before choosing a school
+            (tax and NIL law, with any states selected and their Division I
+            schools) and a page for athletes already committed (state returns,
+            quarterly estimates, structure, checklist). AI parsed the Wikipedia
+            Division I list (365 schools), wrote a state NIL-law summary from a
+            College Football Business table current to Oct. 15, 2026, and built
+            both pages on the existing tax engine. Where sources disagree, the
+            page says so.
+          </li>
         </ol>
       </Section>
 
@@ -143,6 +154,7 @@ export default function DisclosurePage() {
               "Case presets (Starr / Rob / Alex): AI encoded arithmetic from the PDF; human supplied the source case.",
               "Dec 1 update (hybrid): human selected the four improvement areas and asked for a change list; AI wrote the code and retrieved TY2026 IRS figures; the group still needs to check the figures against the IRS sources.",
               "Dec 1 state tax pass (hybrid): human chose the state-tax ideas; AI pulled the 2026 state tables from Tax Foundation and wrote the data and engine changes. Notes marked not modeled are limits, not verified features; the group should check state figures before relying on them.",
+              "Dec 1 school and NIL law pages (hybrid): human chose the layout, the sample-deal comparison, and the post-decision checklist; AI parsed the Division I school list and wrote the NIL-law summaries. NIL-law entries are secondary summaries and some are marked as conflicting; check your state's statute before relying on them.",
               "README / submission packaging shaped for instructor evaluation.",
             ]}
           />

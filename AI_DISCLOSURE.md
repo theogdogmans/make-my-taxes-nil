@@ -9,6 +9,7 @@
 - Drafting educational primer and athlete-facing copy
 - Dec 1 update: verifying TY2026 figures against IRS Rev. Proc. 2025-32 and the §179 / bonus depreciation rules; correcting outdated TY2025 §179 and bonus values; moving tax values into per-year tables; adding goals (year-1 cash need, horizon, priority), a multi-year projection, the SSTB toggle, out-of-state appearance tax, and the related UI and results
 - Dec 1 state tax pass: replaced flat state rates with 2026 state brackets, state corporate tax, average local tax, nonresident brackets, a state summary with sources, and a compare-states panel; fixed an S-corp nonresident tax double count
+- Dec 1 school and NIL law pages: added Choosing a School (rank states on a sample deal, list Division I schools by state) and Already Committed (state returns, quarterly estimates, structure, checklist), with state NIL-law summaries
 
 ## 2. Chain of prompting / iteration log
 
@@ -24,6 +25,7 @@
 10. **Assignment brief + local install** :  User pasted the assignment brief and asked for local editing; AI ran `npm install`, confirmed build and lint.
 11. **Full improvement pass (Dec 1)** :  User asked for all four improvement areas done locally on Luke with a change list. AI pulled the IRS TY2026 figures and §179 rules; found that the first draft's 2025 §179 limits and 40% bonus rate were wrong; moved tax values into per-year tables; added goals, NIL rules, and the multi-year view; compared results before and after. Starr and Alex results did not change. Rob Year 1 and Year 2 changed because of the corrected §179 and TY2026 rules.
 12. **State tax pass (Dec 1)** :  User asked whether Florida has rules for every state, then asked for the seven state-tax ideas to be built with a Word change list. AI loaded 2026 state tables from Tax Foundation, wrote the state data and engine changes, verified the figures with hand checks and a run over all 51 jurisdictions, and compared sample scenario results before and after. Recommendations stayed the same for all six sample scenarios.
+13. **School and NIL law pages (Dec 1)** :  User asked for a page to compare states before choosing a school (tax and NIL law, with the Division I schools in each selected state) and a page for athletes already committed. AI parsed the Wikipedia Division I list (365 schools), wrote the NIL-law summaries from a College Football Business table current to Oct. 15, 2026, and built both pages on the existing tax engine.
 
 ## 3. Output classification
 
@@ -42,6 +44,7 @@
 - Starr / Rob / Alex presets: AI-encoded from human-provided PDF
 - Dec 1 update: human chose the four improvement areas and asked for a change list; AI wrote the code and retrieved TY2026 IRS figures. The group must still check the figures against the IRS sources and confirm the model choices
 - Dec 1 state tax pass: human chose the state-tax ideas; AI pulled the 2026 state tables and wrote the data and engine changes. Notes marked not modeled are limits; the group should check state figures before relying on them.
+- Dec 1 school and NIL law pages: human chose the layout, the sample-deal comparison and the checklist; AI parsed the school list and wrote the NIL-law summaries. NIL-law entries come from secondary trackers, and some are marked as conflicting; check the statute before relying on them.
 - README / submission packaging
 
 ### c) Purely human generated
