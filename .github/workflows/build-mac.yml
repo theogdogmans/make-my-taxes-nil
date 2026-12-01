@@ -1,8 +1,10 @@
 name: Build Mac app
 
 # Builds the macOS installer (.dmg) on a real Mac. Windows cannot build Mac apps.
-# Run it from the Actions tab (Run workflow) or with: gh workflow run build-mac.yml
+# Runs on every push to desktop-app, and can also be started by hand from the Actions tab.
 on:
+  push:
+    branches: [desktop-app]
   workflow_dispatch:
 
 jobs:
