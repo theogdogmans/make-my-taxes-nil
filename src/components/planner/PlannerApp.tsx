@@ -10,33 +10,72 @@ import { ResultsPanel } from "./ResultsPanel";
 import { ExportExcelButton } from "./ExportExcelButton";
 
 const states = listStates();
+const DEFAULT_CASE = "starr-50";
 
 function uid() {
   return Math.random().toString(36).slice(2, 9);
 }
 
+function cloneProfile(p: AthleteProfile): AthleteProfile {
+  return structuredClone(p);
+}
+
+function profilesEqual(a: AthleteProfile, b: AthleteProfile): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function PlannerApp() {
+  const initial = findVariant(DEFAULT_CASE) ?? blankProfile();
   const [mode, setMode] = useState<ViewMode>("advisor");
-  const [profile, setProfile] = useState<AthleteProfile>(
-    () => findVariant("starr-50") ?? blankProfile(),
+  const [profile, setProfile] = useState<AthleteProfile>(() =>
+    cloneProfile(initial),
   );
-  const [activeVariant, setActiveVariant] = useState("starr-50");
+  /** Canonical case figures for the selected Starr/Rob/Alex variant (null for custom). */
+  const [caseBaseline, setCaseBaseline] = useState<AthleteProfile | null>(() =>
+    cloneProfile(initial),
+  );
+  const [activeVariant, setActiveVariant] = useState(DEFAULT_CASE);
+
+  const isCasePreset = activeVariant !== "custom" && caseBaseline !== null;
+  const caseDirty =
+    isCasePreset && !profilesEqual(profile, caseBaseline as AthleteProfile);
 
   const comparison = useMemo(() => runComparison(profile), [profile]);
 
   function loadVariant(id: string) {
     const p = findVariant(id);
     if (!p) return;
+    const fresh = cloneProfile(p);
     setActiveVariant(id);
-    setProfile(p);
+    setCaseBaseline(cloneProfile(fresh));
+    setProfile(fresh);
+  }
+
+  function startCustom() {
+    setActiveVariant("custom");
+    setCaseBaseline(null);
+    setProfile(blankProfile());
+  }
+
+  function resetCaseFigures() {
+    if (!caseBaseline || activeVariant === "custom") return;
+    setProfile(cloneProfile(caseBaseline));
   }
 
   function update<K extends keyof AthleteProfile>(
     key: K,
     value: AthleteProfile[K],
   ) {
-    setActiveVariant("custom");
+    // Case presets stay selected while editing; only Custom clears the case baseline.
     setProfile((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function patchProfile(
+    patch: Partial<AthleteProfile> | ((prev: AthleteProfile) => AthleteProfile),
+  ) {
+    setProfile((prev) =>
+      typeof patch === "function" ? patch(prev) : { ...prev, ...patch },
+    );
   }
 
   return (
@@ -50,8 +89,9 @@ export function PlannerApp() {
             NIL tax planner
           </h1>
           <p className="mt-3 max-w-2xl text-muted">
-            Load a case athlete or build a custom fact pattern. Flip between
-            Advisor and Athlete views without losing your numbers.
+            Load a case athlete or build a custom fact pattern. Case figures
+            (Starr, Rob, Alex) are editable for what-ifs; refresh restores the
+            originals. Custom athletes are freeform.
           </p>
         </div>
 
@@ -116,11 +156,10 @@ export function PlannerApp() {
         ))}
         <button
           type="button"
-          onClick={() => {
-            setActiveVariant("custom");
-            setProfile(blankProfile());
-          }}
-          className="panel min-w-[180px] p-4 text-left transition hover:border-mint/40"
+          onClick={startCustom}
+          className={`panel min-w-[180px] p-4 text-left transition hover:border-mint/40 ${
+            activeVariant === "custom" ? "border-mint/50 ring-1 ring-mint/30" : ""
+          }`}
         >
           <p className="text-xs uppercase tracking-[0.16em] text-muted">New</p>
           <h2 className="font-display mt-1 text-xl text-foam">
@@ -129,6 +168,25 @@ export function PlannerApp() {
           <p className="mt-1 text-xs text-muted">Blank fact pattern</p>
         </button>
       </div>
+
+      {isCasePreset && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mint/25 bg-mint/10 px-4 py-3 text-sm text-foam">
+          <p>
+            {caseDirty
+              ? "You changed this case athlete. Refresh the page (or reset) to restore the original assignment figures."
+              : "All fields are editable. Refresh always reloads the original Starr / Rob / Alex figures for this case."}
+          </p>
+          {caseDirty && (
+            <button
+              type="button"
+              onClick={resetCaseFigures}
+              className="btn-ghost !px-3 !py-1.5 text-xs whitespace-nowrap"
+            >
+              Reset to case figures
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
         <section
@@ -147,7 +205,7 @@ export function PlannerApp() {
             <AdvisorForm
               profile={profile}
               update={update}
-              setProfile={setProfile}
+              patchProfile={patchProfile}
             />
           )}
         </section>
@@ -211,14 +269,16 @@ function Stat({ label, value }: { label: string; value: string }) {
 function AdvisorForm({
   profile,
   update,
-  setProfile,
+  patchProfile,
 }: {
   profile: AthleteProfile;
   update: <K extends keyof AthleteProfile>(
     key: K,
     value: AthleteProfile[K],
   ) => void;
-  setProfile: React.Dispatch<React.SetStateAction<AthleteProfile>>;
+  patchProfile: (
+    patch: Partial<AthleteProfile> | ((prev: AthleteProfile) => AthleteProfile),
+  ) => void;
 }) {
   return (
     <div className="space-y-6 text-sm">
@@ -355,9 +415,7 @@ function AdvisorForm({
       <LineEditor
         title="Income lines (cash + FMV)"
         rows={profile.incomes}
-        onChange={(incomes) =>
-          setProfile((p) => ({ ...p, incomes, scenarioVariant: "custom" }))
-        }
+        onChange={(incomes) => patchProfile({ incomes })}
         addLabel="Add income"
         makeRow={() => ({
           id: uid(),
@@ -370,9 +428,7 @@ function AdvisorForm({
       <LineEditor
         title="Expenses"
         rows={profile.expenses}
-        onChange={(expenses) =>
-          setProfile((p) => ({ ...p, expenses, scenarioVariant: "custom" }))
-        }
+        onChange={(expenses) => patchProfile({ expenses })}
         addLabel="Add expense"
         makeRow={() => ({ id: uid(), label: "New expense", amount: 0 })}
       />
@@ -384,9 +440,8 @@ function AdvisorForm({
             type="button"
             className="text-xs font-semibold text-mint"
             onClick={() =>
-              setProfile((p) => ({
+              patchProfile((p) => ({
                 ...p,
-                scenarioVariant: "custom",
                 assets: [
                   ...p.assets,
                   {
@@ -415,11 +470,7 @@ function AdvisorForm({
                 onChange={(e) => {
                   const assets = [...profile.assets];
                   assets[idx] = { ...a, label: e.target.value };
-                  setProfile((p) => ({
-                    ...p,
-                    assets,
-                    scenarioVariant: "custom",
-                  }));
+                  patchProfile({ assets });
                 }}
               />
               <input
@@ -429,11 +480,7 @@ function AdvisorForm({
                 onChange={(e) => {
                   const assets = [...profile.assets];
                   assets[idx] = { ...a, cost: Number(e.target.value) };
-                  setProfile((p) => ({
-                    ...p,
-                    assets,
-                    scenarioVariant: "custom",
-                  }));
+                  patchProfile({ assets });
                 }}
               />
               <select
@@ -445,11 +492,7 @@ function AdvisorForm({
                     ...a,
                     recoveryYears: Number(e.target.value),
                   };
-                  setProfile((p) => ({
-                    ...p,
-                    assets,
-                    scenarioVariant: "custom",
-                  }));
+                  patchProfile({ assets });
                 }}
               >
                 {[5, 7, 15, 39].map((y) => (
@@ -462,9 +505,8 @@ function AdvisorForm({
                 type="button"
                 className="text-xs text-coral"
                 onClick={() =>
-                  setProfile((p) => ({
+                  patchProfile((p) => ({
                     ...p,
-                    scenarioVariant: "custom",
                     assets: p.assets.filter((x) => x.id !== a.id),
                   }))
                 }
