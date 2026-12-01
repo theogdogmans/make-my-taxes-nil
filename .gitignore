@@ -18,6 +18,7 @@
 # production
 /build
 /dist-desktop
+/desktop-bundle
 
 # misc
 .DS_Store

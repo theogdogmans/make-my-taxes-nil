@@ -2,9 +2,10 @@
  * NIL desktop shell — loads the exact same Next.js UI in a native window.
  * No UI fork: whatever the web app renders is what the software shows.
  */
-const { app, BrowserWindow, shell } = require("electron");
+const { app, BrowserWindow, shell, dialog } = require("electron");
 const path = require("path");
 const http = require("http");
+const fs = require("fs");
 const { spawn } = require("child_process");
 
 const PORT = 3847;
@@ -18,7 +19,7 @@ function isDev() {
   return !app.isPackaged;
 }
 
-function waitForUrl(url, attempts = 80) {
+function waitForUrl(url, attempts = 100) {
   return new Promise((resolve, reject) => {
     const tryOnce = (left) => {
       const req = http.get(url, (res) => {
@@ -30,16 +31,38 @@ function waitForUrl(url, attempts = 80) {
           reject(new Error(`Timed out waiting for ${url}`));
           return;
         }
-        setTimeout(() => tryOnce(left - 1), 400);
+        setTimeout(() => tryOnce(left - 1), 300);
       });
     };
     tryOnce(attempts);
   });
 }
 
+function resolveStandaloneDir() {
+  const candidates = [
+    path.join(process.resourcesPath, "standalone"),
+    path.join(process.resourcesPath, "desktop-bundle"),
+    path.join(app.getAppPath(), "..", "standalone"),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, "server.js"))) return dir;
+  }
+  return path.join(process.resourcesPath, "standalone");
+}
+
 function startProductionServer() {
-  const standaloneDir = path.join(process.resourcesPath, "standalone");
+  const standaloneDir = resolveStandaloneDir();
   const serverJs = path.join(standaloneDir, "server.js");
+  const nextModule = path.join(standaloneDir, "node_modules", "next");
+
+  if (!fs.existsSync(serverJs)) {
+    throw new Error(`Missing server.js at:\n${serverJs}`);
+  }
+  if (!fs.existsSync(nextModule)) {
+    throw new Error(
+      `Missing Next.js runtime at:\n${nextModule}\n\nRebuild with: npm run desktop:pack`,
+    );
+  }
 
   serverProcess = spawn(process.execPath, [serverJs], {
     cwd: standaloneDir,
@@ -50,7 +73,14 @@ function startProductionServer() {
       PORT: String(PORT),
       HOSTNAME: "127.0.0.1",
     },
-    stdio: "inherit",
+    stdio: "pipe",
+  });
+
+  serverProcess.stderr?.on("data", (buf) => {
+    console.error(String(buf));
+  });
+  serverProcess.stdout?.on("data", (buf) => {
+    console.log(String(buf));
   });
 
   serverProcess.on("exit", (code) => {
@@ -73,11 +103,21 @@ function stopProductionServer() {
 async function createWindow() {
   const url = isDev() ? DEV_URL : PROD_URL;
 
-  if (!isDev()) {
-    startProductionServer();
-    await waitForUrl(url);
-  } else {
-    await waitForUrl(url);
+  try {
+    if (!isDev()) {
+      startProductionServer();
+      await waitForUrl(url);
+    } else {
+      await waitForUrl(url);
+    }
+  } catch (err) {
+    stopProductionServer();
+    dialog.showErrorBox(
+      "NIL failed to start",
+      `${err && err.message ? err.message : String(err)}\n\nTry rebuilding:\nnpm run desktop:pack\n\nThen run Create Desktop Shortcut.bat again.`,
+    );
+    app.quit();
+    return;
   }
 
   mainWindow = new BrowserWindow({
@@ -116,6 +156,7 @@ async function createWindow() {
 app.whenReady().then(() => {
   createWindow().catch((err) => {
     console.error(err);
+    dialog.showErrorBox("NIL failed to start", String(err));
     app.quit();
   });
 

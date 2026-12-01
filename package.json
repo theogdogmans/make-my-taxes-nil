@@ -54,25 +54,27 @@
     ],
     "extraResources": [
       {
-        "from": ".next/standalone",
-        "to": "standalone"
+        "from": "desktop-bundle",
+        "to": "standalone",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "desktop-bundle/node_modules",
+        "to": "standalone/node_modules",
+        "filter": ["**/*"]
       }
     ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         },
         {
           "target": "portable",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         }
-      ],
+      ]
     },
     "nsis": {
       "oneClick": false,
