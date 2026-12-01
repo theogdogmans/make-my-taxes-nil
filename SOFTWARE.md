@@ -4,6 +4,17 @@
 
 This is the submission path that avoids a “hosted website” maintenance model while keeping the full interface (Planner, Choosing a School, Already Committed, Primer, AI Disclosure, Excel export).
 
+## Create a Desktop shortcut (new computer)
+
+After you copy this project (or the built `dist-desktop` folder) onto a new Windows PC:
+
+1. Double-click **`Create Desktop Shortcut.bat`** in the project root  
+   (or run `scripts\Create-Desktop-Shortcut.ps1`)
+2. A shortcut named **NIL Make My Taxes NIL** appears on the Desktop
+3. Double-click that shortcut anytime to open the software
+
+The script prefers a packaged `.exe` under `dist-desktop\`. If none exists yet, it falls back to `npm run desktop` (requires Node).
+
 ## Run in development (identical UI)
 
 ```bash
