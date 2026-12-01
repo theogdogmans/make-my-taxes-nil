@@ -1,53 +1,57 @@
 # NIL Desktop Software
 
-**NIL - Make My Taxes NIL** ships as native **Windows desktop software** that looks and acts exactly like the existing app UI. The Electron shell only opens a window around the same Next.js product — no separate redesign.
+**NIL - Make My Taxes NIL** is packaged as a native Windows desktop program. It is not a website: it has no web server, no port, and no browser tab.
 
-This is the submission path that avoids a “hosted website” maintenance model while keeping the full interface (Planner, Choosing a School, Already Committed, Primer, AI Disclosure, Excel export).
+## How it works
 
-## Create a Desktop shortcut (new computer)
+| Piece | Role |
+| --- | --- |
+| `next build` with `NIL_DESKTOP=1` (`npm run desktop:build`) | Compiles the same UI into static files in `out/` (`output: "export"`). |
+| `electron/main.cjs` | Opens a native application window and loads the files through an internal `app://nil/` address. Nothing is served over the network. |
+| `electron-builder` | Packages the program as `dist-desktop\win-unpacked\NIL Make My Taxes NIL.exe`, an NSIS installer, and a portable `.exe`. |
+| `scripts\Create-Desktop-Shortcut.ps1` | Creates a Desktop shortcut that targets the program's `.exe` directly. |
 
-After you copy this project (or the built `dist-desktop` folder) onto a new Windows PC:
+Default Electron menu bar is hidden. Links cannot open a browser. Excel exports use the normal Windows Save As dialog.
 
-1. Double-click **`Create Desktop Shortcut.bat`** in the project root  
-   (or run `scripts\Create-Desktop-Shortcut.ps1`)
-2. A shortcut named **NIL Make My Taxes NIL** appears on the Desktop
-3. Double-click that shortcut anytime to open the software
-
-The script prefers a packaged `.exe` under `dist-desktop\`. If none exists yet, it falls back to `npm run desktop` (requires Node).
-
-## Run in development (identical UI)
-
-```bash
-npm install
-npm run desktop
-```
-
-This starts the same app on port 3000 and opens it in a desktop window.
-
-## Build Windows installers
+## Build
 
 ```bash
 npm install
 npm run desktop:pack
 ```
 
-Outputs (in `dist-desktop/`):
+Outputs in `dist-desktop\`:
 
-- `NIL-Make-My-Taxes-NIL-0.1.0-win.exe` — installer (NSIS)
-- `NIL-Make-My-Taxes-NIL-0.1.0-win.exe` portable variant from electron-builder portable target
+- `win-unpacked\NIL Make My Taxes NIL.exe` (run directly, or used by the shortcut)
+- `NIL-Setup-0.1.0.exe` (installer)
+- `NIL-Portable-0.1.0.exe` (portable)
 
-Requires Node **20.9+** and Windows x64.
+Requires Node.js 20.9+ and Windows x64.
 
-## How tax-law updates work (professor concern)
+## Desktop shortcut
 
-Tax parameters still live in versioned code modules (`src/lib/tax/…`, tax-year packs). Updating for a new year is a parameter update + rebuild of the desktop app — same as any professional planning tool, without needing a public website.
+1. Double-click `Create Desktop Shortcut.bat` in the project root (or run `scripts\Create-Desktop-Shortcut.ps1`).
+2. Double-click **NIL Make My Taxes NIL** on the Desktop.
+
+## Development
+
+```bash
+npm run desktop        # build static UI, then open it in the NIL window
+npm run dev            # website-style development server (for coding only)
+```
+
+## Tax-law updates (professor concern)
+
+Tax parameters live in versioned code modules (`src/lib/tax/...`, tax-year data such as `src/lib/tax/data/state-tax-2026.ts`). A new tax year is a data update followed by `npm run desktop:pack`, which produces a new program. Users do not depend on a hosted site.
 
 ## Branch policy
 
-- **`master`** — Luke / live shared line (do not use this branch for desktop packaging commits unless the team agrees)
-- **`josh`** — desktop software packaging work
-- **`Luke`** — Luke’s branch
+- **`master`**: shared line that Vercel deploys. Not changed by desktop packaging work.
+- **`desktop-shortcut`**: desktop program, build scripts, and shortcut tools.
+- **`josh`**, **`Luke`**: personal working branches.
 
-## Note
+## Notes
 
-Browser-based `npm run dev` still works for development. The graded deliverable for the “no website” constraint is the **desktop build**.
+- The desktop program uses the same screens as the original UI (Planner, Choosing a School, Already Committed, Primer, AI Disclosure, Excel export).
+- The app icon is the default Electron icon for now.
+- Without code signing, Windows SmartScreen may warn on first launch ("More info" then "Run anyway").

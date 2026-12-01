@@ -13,10 +13,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "desktop": "concurrently -k -n next,electron -c cyan,magenta \"next dev -p 3000\" \"wait-on http://127.0.0.1:3000 && electron .\"",
-    "desktop:prepare": "next build && node electron/prepare-standalone.cjs",
-    "desktop:pack": "npm run desktop:prepare && electron-builder --win",
-    "desktop:dir": "npm run desktop:prepare && electron-builder --win --dir"
+    "desktop:build": "cross-env NIL_DESKTOP=1 next build",
+    "desktop": "npm run desktop:build && electron .",
+    "desktop:pack": "npm run desktop:build && electron-builder --win",
+    "desktop:dir": "npm run desktop:build && electron-builder --win --dir"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
@@ -31,48 +31,39 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "concurrently": "^9.2.5",
+    "cross-env": "^10.1.0",
     "electron": "^39.8.10",
     "electron-builder": "^26.18.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
-    "typescript": "^5",
-    "wait-on": "^9.5.1"
+    "typescript": "^5"
   },
   "build": {
     "appId": "com.nil.makemytaxes",
     "productName": "NIL Make My Taxes NIL",
     "copyright": "Copyright © NIL Team",
     "directories": {
-      "output": "dist-desktop",
-      "buildResources": "electron/build"
+      "output": "dist-desktop"
     },
     "files": [
       "electron/**/*",
+      "out/**/*",
       "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "desktop-bundle",
-        "to": "standalone",
-        "filter": ["**/*"]
-      },
-      {
-        "from": "desktop-bundle/node_modules",
-        "to": "standalone/node_modules",
-        "filter": ["**/*"]
-      }
     ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

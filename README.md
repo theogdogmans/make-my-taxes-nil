@@ -1,63 +1,57 @@
 # NIL - Make My Taxes NIL
 
-**Nullify Income Levies** · Student-athlete NIL tax planning **desktop software**
+**Nullify Income Levies** · Student-athlete NIL tax planning **desktop software** for Windows
 
-Windows app for advisors and athletes to compare sole proprietorship, single-member LLC, S corporation, and C corporation outcomes on NIL fact patterns (including Starr Jackson, Rob Benson, and Alex Carroll).
-
----
-
-## How to launch on a Windows desktop
-
-### Option A - Easiest (Desktop shortcut)
-
-1. Make sure the app has been built once on this computer (see **Build the software** below if `dist-desktop\win-unpacked\` does not exist yet).
-2. In this project folder, double-click **`Create Desktop Shortcut.bat`**.
-3. On your Desktop, double-click **`NIL Make My Taxes NIL`**.
-4. The software window opens (same screens as the original UI: Planner, Choosing a School, Already Committed, Primer, AI Disclosure, Excel export).
-
-That shortcut is the normal day-to-day way to open NIL.
-
-### Option B - Open the app file directly
-
-1. Go to:  
-   `dist-desktop\win-unpacked\`
-2. Double-click:  
-   **`NIL Make My Taxes NIL.exe`**
-
-### Option C - Installer (optional)
-
-After building installers (`npm run desktop:pack`):
-
-1. Run **`dist-desktop\NIL-Setup-0.1.0.exe`** (or the Setup file shown in that folder).
-2. Finish the installer.
-3. Use the Start Menu / Desktop shortcut it creates: **NIL Make My Taxes NIL**.
+NIL is a native Windows program. It opens in its own application window (like Excel), not in a web browser, and it does not run a web server.
 
 ---
 
-## Build the software (first time on a computer)
+## How to open NIL on your Desktop (start here)
 
-You need **Node.js 20.9+** and Windows x64.
+### Step 1 - Build the program (one time per computer)
+
+1. Install **Node.js 20.9 or newer** from https://nodejs.org (LTS version).
+2. Open this project folder (`make-my-taxes-nil`).
+3. Click the address bar at the top of the folder window, type `powershell`, and press Enter.
+4. In the blue PowerShell window, run:
 
 ```bash
 npm install
 npm run desktop:pack
 ```
 
-This creates:
+Wait until it finishes (a few minutes the first time). This creates the program at:
 
-- `dist-desktop\win-unpacked\NIL Make My Taxes NIL.exe` (ready to run)
-- Setup / portable installers under `dist-desktop\`
+`dist-desktop\win-unpacked\NIL Make My Taxes NIL.exe`
 
-Then run **`Create Desktop Shortcut.bat`** so you can open it from the Desktop.
+### Step 2 - Create the Desktop shortcut
 
-### Dev mode (optional, for coding)
+1. In the project folder, double-click **`Create Desktop Shortcut.bat`**.
+2. A window says "Desktop shortcut created". Press any key to close it.
+3. A new icon named **NIL Make My Taxes NIL** appears on your Desktop.
 
-```bash
-npm install
-npm run desktop
-```
+### Step 3 - Open the software
 
-Opens the same UI in a desktop window while you develop.
+Double-click **NIL Make My Taxes NIL** on your Desktop. The NIL window opens by itself.
+
+---
+
+## Other ways to open it
+
+- **Without a shortcut:** open `dist-desktop\win-unpacked\` and double-click `NIL Make My Taxes NIL.exe`.
+- **Installer:** run `dist-desktop\NIL-Setup-0.1.0.exe` to install NIL into Start Menu and Desktop like any program.
+- **Portable:** `dist-desktop\NIL-Portable-0.1.0.exe` runs without installing.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `Create Desktop Shortcut.bat` says it cannot find the program | Run Step 1 (`npm run desktop:pack`) first. |
+| `npm` is not recognized | Install Node.js (Step 1), then close and reopen the folder window. |
+| Shortcut does nothing after a rebuild | Run `Create Desktop Shortcut.bat` again so it points at the newest program. |
+| Excel export | Click **Excel workbook** in the app and choose where to save. |
 
 ---
 
@@ -65,23 +59,29 @@ Opens the same UI in a desktop window while you develop.
 
 | Area | Features |
 | --- | --- |
-| **Planner** | Advisor / Athlete views, entity comparison |
+| **Planner** | Advisor and Athlete views, entity comparison (sole prop, LLC, S corp, C corp) |
 | **Choosing a School / Already Committed** | School and NIL-law planning tools |
-| **Excel export** | Branded multi-tab workbook |
-| **Case presets** | Starr, Rob, Alex (+ custom athlete) |
-| **Tax model** | Federal + state estimates, entity choice, planning tips |
+| **Excel export** | Branded multi-tab workbook saved with a Save As dialog |
+| **Case presets** | Starr, Rob, Alex (plus a custom athlete) |
+| **Tax model** | Federal and state estimates, entity choice, planning tips |
 | **Primer + AI Disclosure** | Required coursework materials |
 
-More desktop detail: see **`SOFTWARE.md`**.
+More technical detail: see **`SOFTWARE.md`**.
+
+---
+
+## For developers (optional)
+
+```bash
+npm install
+npm run desktop        # builds the app and opens it in the NIL window
+npm run desktop:pack   # builds the .exe, installer, and portable program
+```
+
+The website version (`npm run dev`, Vercel on `master`) is kept separate and is not used for the desktop program.
 
 ---
 
 ## Important disclaimer
 
 Educational model for coursework only. **Not tax, legal, or accounting advice.** Confirm with a CPA/EA before filing or forming an entity.
-
----
-
-## Submission note
-
-Primary deliverable on this branch: **Windows desktop software** (not a hosted website). Zip the project (exclude `node_modules`, `.next`, and ideally large `dist-desktop` rebuild artifacts if regenerating) and include this README, `SOFTWARE.md`, `AI_DISCLOSURE.md`, and the built `.exe` / shortcut instructions.

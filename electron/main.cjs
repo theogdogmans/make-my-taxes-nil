@@ -1,125 +1,75 @@
 /**
- * NIL desktop shell — loads the exact same Next.js UI in a native window.
- * No UI fork: whatever the web app renders is what the software shows.
+ * NIL desktop app (Windows).
+ *
+ * The UI is compiled to static files in ./out during `npm run desktop:build`.
+ * This process opens a native application window and serves those files through
+ * an internal app:// protocol. There is no web server, no port, and no browser.
  */
-const { app, BrowserWindow, shell, dialog } = require("electron");
+const { app, BrowserWindow, protocol, net, dialog, session, Menu } = require("electron");
 const path = require("path");
-const http = require("http");
 const fs = require("fs");
-const { spawn } = require("child_process");
+const { pathToFileURL } = require("url");
 
-const PORT = 3847;
-const DEV_URL = "http://127.0.0.1:3000";
-const PROD_URL = `http://127.0.0.1:${PORT}`;
+const APP_SCHEME = "app";
+const APP_HOST = "nil";
+const START_URL = `${APP_SCHEME}://${APP_HOST}/`;
+
+// Must run before the app is ready.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
 
 let mainWindow = null;
-let serverProcess = null;
 
-function isDev() {
-  return !app.isPackaged;
+function outDir() {
+  return path.join(app.getAppPath(), "out");
 }
 
-function waitForUrl(url, attempts = 100) {
-  return new Promise((resolve, reject) => {
-    const tryOnce = (left) => {
-      const req = http.get(url, (res) => {
-        res.resume();
-        resolve();
-      });
-      req.on("error", () => {
-        if (left <= 0) {
-          reject(new Error(`Timed out waiting for ${url}`));
-          return;
-        }
-        setTimeout(() => tryOnce(left - 1), 300);
-      });
-    };
-    tryOnce(attempts);
-  });
-}
+function resolveAppFile(requestUrl) {
+  const url = new URL(requestUrl);
+  let pathname = decodeURIComponent(url.pathname);
+  if (pathname === "" || pathname === "/") pathname = "/index.html";
 
-function resolveStandaloneDir() {
+  const base = outDir();
+  const direct = path.join(base, pathname);
   const candidates = [
-    path.join(process.resourcesPath, "standalone"),
-    path.join(process.resourcesPath, "desktop-bundle"),
-    path.join(app.getAppPath(), "..", "standalone"),
+    direct,
+    `${direct}.html`,
+    path.join(direct, "index.html"),
   ];
-  for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, "server.js"))) return dir;
-  }
-  return path.join(process.resourcesPath, "standalone");
-}
 
-function startProductionServer() {
-  const standaloneDir = resolveStandaloneDir();
-  const serverJs = path.join(standaloneDir, "server.js");
-  const nextModule = path.join(standaloneDir, "node_modules", "next");
-
-  if (!fs.existsSync(serverJs)) {
-    throw new Error(`Missing server.js at:\n${serverJs}`);
-  }
-  if (!fs.existsSync(nextModule)) {
-    throw new Error(
-      `Missing Next.js runtime at:\n${nextModule}\n\nRebuild with: npm run desktop:pack`,
-    );
-  }
-
-  serverProcess = spawn(process.execPath, [serverJs], {
-    cwd: standaloneDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      NODE_ENV: "production",
-      PORT: String(PORT),
-      HOSTNAME: "127.0.0.1",
-    },
-    stdio: "pipe",
-  });
-
-  serverProcess.stderr?.on("data", (buf) => {
-    console.error(String(buf));
-  });
-  serverProcess.stdout?.on("data", (buf) => {
-    console.log(String(buf));
-  });
-
-  serverProcess.on("exit", (code) => {
-    if (code && code !== 0) {
-      console.error("NIL server exited with code", code);
+  for (const candidate of candidates) {
+    if (candidate.startsWith(base) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
     }
+  }
+  return path.join(base, "404.html");
+}
+
+function registerAppProtocol() {
+  protocol.handle(APP_SCHEME, (request) => {
+    const file = resolveAppFile(request.url);
+    return net.fetch(pathToFileURL(file).toString());
   });
 }
 
-function stopProductionServer() {
-  if (!serverProcess) return;
-  try {
-    serverProcess.kill();
-  } catch {
-    /* ignore */
-  }
-  serverProcess = null;
-}
-
-async function createWindow() {
-  const url = isDev() ? DEV_URL : PROD_URL;
-
-  try {
-    if (!isDev()) {
-      startProductionServer();
-      await waitForUrl(url);
+function setupDownloads() {
+  // Excel exports open a normal Save As dialog, like any desktop program.
+  session.defaultSession.on("will-download", (event, item) => {
+    const defaultPath = path.join(app.getPath("documents"), item.getFilename());
+    const savePath = dialog.showSaveDialogSync(mainWindow, { defaultPath });
+    if (savePath) {
+      item.setSavePath(savePath);
     } else {
-      await waitForUrl(url);
+      item.cancel();
     }
-  } catch (err) {
-    stopProductionServer();
-    dialog.showErrorBox(
-      "NIL failed to start",
-      `${err && err.message ? err.message : String(err)}\n\nTry rebuilding:\nnpm run desktop:pack\n\nThen run Create Desktop Shortcut.bat again.`,
-    );
-    app.quit();
-    return;
-  }
+  });
+}
 
+function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -130,48 +80,57 @@ async function createWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
 
-  mainWindow.once("ready-to-show", () => {
-    mainWindow?.show();
-  });
-
-  await mainWindow.loadURL(url);
-
-  mainWindow.webContents.setWindowOpenHandler(({ url: openUrl }) => {
-    shell.openExternal(openUrl);
-    return { action: "deny" };
-  });
-
+  mainWindow.once("ready-to-show", () => mainWindow.show());
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
+
+  // Keep every link inside the app window.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith(`${APP_SCHEME}://${APP_HOST}/`)) event.preventDefault();
+  });
+
+  mainWindow.loadURL(START_URL);
 }
 
-app.whenReady().then(() => {
-  createWindow().catch((err) => {
-    console.error(err);
-    dialog.showErrorBox("NIL failed to start", String(err));
-    app.quit();
-  });
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow().catch(console.error);
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
   });
-});
 
-app.on("window-all-closed", () => {
-  stopProductionServer();
-  if (process.platform !== "darwin") app.quit();
-});
+  app.whenReady().then(() => {
+    if (!fs.existsSync(path.join(outDir(), "index.html"))) {
+      dialog.showErrorBox(
+        "NIL could not start",
+        "The app files are missing. Rebuild with: npm run desktop:pack",
+      );
+      app.quit();
+      return;
+    }
+    Menu.setApplicationMenu(null);
+    registerAppProtocol();
+    setupDownloads();
+    createWindow();
 
-app.on("before-quit", () => {
-  stopProductionServer();
-});
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+}
