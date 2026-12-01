@@ -25,6 +25,13 @@ export default function HomePage() {
               <Link href="/primer" className="btn-ghost">
                 Read the tax primer
               </Link>
+              <a
+                href="https://github.com/theogdogmans/nil-downloads/releases/latest/download/NIL-Setup-0.1.0.exe"
+                className="btn-primary"
+                download
+              >
+                Download for Windows
+              </a>
             </div>
           </div>
 
