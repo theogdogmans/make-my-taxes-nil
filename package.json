@@ -73,14 +73,17 @@
           ]
         }
       ],
-      "artifactName": "NIL-Make-My-Taxes-NIL-${version}-${os}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "NIL Make My Taxes NIL"
+      "shortcutName": "NIL Make My Taxes NIL",
+      "artifactName": "NIL-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "NIL-Portable-${version}.${ext}"
     }
   }
 }
