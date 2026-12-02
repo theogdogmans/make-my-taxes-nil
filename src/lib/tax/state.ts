@@ -5,6 +5,7 @@ import {
   type StateTaxRecord,
 } from "./data/state-tax-2026";
 import type { FilingStatus } from "../types";
+import { currentTaxOverrides } from "./tax-overrides";
 
 /**
  * State income tax model for NIL planning.
@@ -50,9 +51,22 @@ const STRUCTURE_LABELS: Record<IndividualStructure, string> = {
   capital_gains_only: "Capital gains tax only",
 };
 
-const RECORDS: Record<string, StateTaxRecord> = Object.fromEntries(
-  STATE_TAX_2026.map((r) => [r.code, r]),
-);
+/** Active state records: the workbook values when loaded, otherwise the built-in table. */
+function activeStateRecords(): readonly StateTaxRecord[] {
+  return currentTaxOverrides().states ?? STATE_TAX_2026;
+}
+
+let indexedFrom: readonly StateTaxRecord[] | undefined;
+let recordsByCode = new Map<string, StateTaxRecord>();
+
+function stateIndex(): Map<string, StateTaxRecord> {
+  const records = activeStateRecords();
+  if (records !== indexedFrom) {
+    indexedFrom = records;
+    recordsByCode = new Map(records.map((r) => [r.code, r]));
+  }
+  return recordsByCode;
+}
 
 const UNKNOWN_RECORD: StateTaxRecord = {
   code: "??",
@@ -66,7 +80,7 @@ const UNKNOWN_RECORD: StateTaxRecord = {
 };
 
 function recordFor(code: string): StateTaxRecord {
-  return RECORDS[code.toUpperCase()] ?? UNKNOWN_RECORD;
+  return stateIndex().get(code.toUpperCase()) ?? UNKNOWN_RECORD;
 }
 
 function toInfo(r: StateTaxRecord): StateTaxInfo {
@@ -98,7 +112,7 @@ export function getState(code: string): StateTaxInfo {
 }
 
 export function listStates(): StateTaxInfo[] {
-  return STATE_TAX_2026.map(toInfo).sort((a, b) =>
+  return activeStateRecords().map(toInfo).sort((a, b) =>
     a.name.localeCompare(b.name),
   );
 }

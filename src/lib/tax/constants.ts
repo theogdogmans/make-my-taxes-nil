@@ -2,8 +2,10 @@
  * Constants that do not change by tax year in this model.
  * Year-specific values (brackets, standard deduction, §179, §199A, wage base,
  * capital gains thresholds) live in tax-years.ts.
+ * These are the built-in values. NIL-Tax-Logic.xlsx can replace them on the desktop app.
  * Educational model: not tax advice.
  */
+import { currentTaxOverrides } from "./tax-overrides";
 
 export const SE_SOCIAL_SECURITY_RATE = 0.124;
 export const SE_MEDICARE_RATE = 0.029;
@@ -50,3 +52,43 @@ export const ENTITY_LABELS: Record<string, string> = {
   s_corp: "S Corporation",
   c_corp: "C Corporation",
 };
+
+/** Every rate and threshold the calculation engine reads from this file. */
+export interface TaxConstants {
+  seSocialSecurityRate: number;
+  seMedicareRate: number;
+  seCombinedRate: number;
+  seTaxablePercent: number;
+  ficaEmployeeRate: number;
+  ficaEmployerRate: number;
+  additionalMedicareRate: number;
+  additionalMedicareThreshold: Record<string, number>;
+  corpTaxRate: number;
+  niitRate: number;
+  niitThreshold: Record<string, number>;
+  /** §199A deduction percent (20%). */
+  qbiRate: number;
+  /** MACRS recovery-period tables keyed by class life (5, 7, 15, 39). */
+  macrs: Record<number, number[]>;
+}
+
+export const BUILT_IN_TAX_CONSTANTS: TaxConstants = {
+  seSocialSecurityRate: SE_SOCIAL_SECURITY_RATE,
+  seMedicareRate: SE_MEDICARE_RATE,
+  seCombinedRate: SE_COMBINED_RATE,
+  seTaxablePercent: SE_TAXABLE_PERCENT,
+  ficaEmployeeRate: FICA_EMPLOYEE_RATE,
+  ficaEmployerRate: FICA_EMPLOYER_RATE,
+  additionalMedicareRate: ADDITIONAL_MEDICARE_RATE,
+  additionalMedicareThreshold: ADDITIONAL_MEDICARE_THRESHOLD,
+  corpTaxRate: CORP_TAX_RATE,
+  niitRate: NIIT_RATE,
+  niitThreshold: NIIT_THRESHOLD,
+  qbiRate: 0.2,
+  macrs: MACRS_HALF_YEAR,
+};
+
+/** Active constants: the workbook values when loaded, otherwise the built-in values. */
+export function getTaxConstants(): TaxConstants {
+  return currentTaxOverrides().constants ?? BUILT_IN_TAX_CONSTANTS;
+}

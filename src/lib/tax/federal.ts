@@ -1,13 +1,4 @@
-import {
-  ADDITIONAL_MEDICARE_RATE,
-  ADDITIONAL_MEDICARE_THRESHOLD,
-  NIIT_RATE,
-  NIIT_THRESHOLD,
-  SE_COMBINED_RATE,
-  SE_MEDICARE_RATE,
-  SE_SOCIAL_SECURITY_RATE,
-  SE_TAXABLE_PERCENT,
-} from "./constants";
+import { getTaxConstants } from "./constants";
 import type { TaxYearParams } from "./tax-years";
 import type { FilingStatus } from "../types";
 
@@ -68,25 +59,28 @@ export function selfEmploymentTax(
   tp: TaxYearParams,
 ): { total: number; ss: number; medicare: number } {
   if (netSEIncome <= 0) return { total: 0, ss: 0, medicare: 0 };
-  const seBase = netSEIncome * SE_TAXABLE_PERCENT;
+  const c = getTaxConstants();
+  const seBase = netSEIncome * c.seTaxablePercent;
   const ssRoom = Math.max(0, tp.socialSecurityWageBase - otherWagesSubjectToSS);
-  const ss = Math.min(seBase, ssRoom) * SE_SOCIAL_SECURITY_RATE;
-  const medicare = seBase * SE_MEDICARE_RATE;
+  const ss = Math.min(seBase, ssRoom) * c.seSocialSecurityRate;
+  const medicare = seBase * c.seMedicareRate;
   return { total: ss + medicare, ss, medicare };
 }
 
 /** Approximate using combined 15.3% when wage interaction is irrelevant */
 export function simpleSETax(netSEIncome: number): number {
   if (netSEIncome <= 0) return 0;
-  return netSEIncome * SE_TAXABLE_PERCENT * SE_COMBINED_RATE;
+  const c = getTaxConstants();
+  return netSEIncome * c.seTaxablePercent * c.seCombinedRate;
 }
 
 export function additionalMedicareTax(
   wagesAndSE: number,
   filingStatus: FilingStatus,
 ): number {
-  const threshold = ADDITIONAL_MEDICARE_THRESHOLD[filingStatus];
-  return Math.max(0, wagesAndSE - threshold) * ADDITIONAL_MEDICARE_RATE;
+  const c = getTaxConstants();
+  const threshold = c.additionalMedicareThreshold[filingStatus];
+  return Math.max(0, wagesAndSE - threshold) * c.additionalMedicareRate;
 }
 
 export function niitTax(
@@ -94,12 +88,13 @@ export function niitTax(
   magi: number,
   filingStatus: FilingStatus,
 ): number {
-  const threshold = NIIT_THRESHOLD[filingStatus];
+  const c = getTaxConstants();
+  const threshold = c.niitThreshold[filingStatus];
   const base = Math.min(
     Math.max(0, netInvestmentIncome),
     Math.max(0, magi - threshold),
   );
-  return base * NIIT_RATE;
+  return base * c.niitRate;
 }
 
 export function standardDeduction(
@@ -132,7 +127,8 @@ export function qbiDeduction(opts: {
   } = opts;
   if (qbi <= 0 || taxableIncomeBeforeQbi <= 0) return 0;
 
-  const tentative = Math.min(qbi * 0.2, taxableIncomeBeforeQbi * 0.2);
+  const qbiRate = getTaxConstants().qbiRate;
+  const tentative = Math.min(qbi * qbiRate, taxableIncomeBeforeQbi * qbiRate);
   const threshold = tp.qbiThreshold[filingStatus];
   const phaseRange = tp.qbiPhaseInRange[filingStatus];
 

@@ -1,9 +1,4 @@
-import {
-  CORP_TAX_RATE,
-  ENTITY_LABELS,
-  FICA_EMPLOYEE_RATE,
-  FICA_EMPLOYER_RATE,
-} from "./constants";
+import { ENTITY_LABELS, getTaxConstants } from "./constants";
 import { computeDepreciation } from "./depreciation";
 import {
   additionalMedicareTax,
@@ -145,8 +140,8 @@ function nilStateTax(
 }
 
 function baseBusiness(profile: AthleteProfile) {
-  const grossIncome = sum(profile.incomes.map((i) => i.amount));
-  const cashExpenses = sum(profile.expenses.map((e) => e.amount));
+  const grossIncome = sum(profile.incomes.map((i) => Math.max(0, i.amount)));
+  const cashExpenses = sum(profile.expenses.map((e) => Math.max(0, e.amount)));
   const dep = computeDepreciation(
     profile.assets,
     profile.depreciationMethod,
@@ -198,7 +193,7 @@ function calcPassThrough(
     tp,
   );
   const addMed = additionalMedicareTax(
-    otherWages + Math.max(0, base.netBusinessIncome) * 0.9235,
+    otherWages + Math.max(0, base.netBusinessIncome) * getTaxConstants().seTaxablePercent,
     profile.filingStatus,
   );
   const nilState = nilStateTax(
@@ -284,8 +279,8 @@ function calcSCorp(profile: AthleteProfile): EntityResult {
     Math.max(0, base.grossIncome * pct),
     Math.max(0, base.netBusinessIncome),
   );
-  const employerPayrollTax = salary * FICA_EMPLOYER_RATE;
-  const employeePayrollTax = salary * FICA_EMPLOYEE_RATE;
+  const employerPayrollTax = salary * getTaxConstants().ficaEmployerRate;
+  const employeePayrollTax = salary * getTaxConstants().ficaEmployeeRate;
   const passThrough = base.netBusinessIncome - salary - employerPayrollTax;
 
   const agiCorrect = Math.max(
@@ -389,14 +384,14 @@ function calcCCorp(profile: AthleteProfile): EntityResult {
     Math.max(0, base.grossIncome * pct),
     Math.max(0, base.netBusinessIncome),
   );
-  const employerPayrollTax = salary * FICA_EMPLOYER_RATE;
-  const employeePayrollTax = salary * FICA_EMPLOYEE_RATE;
+  const employerPayrollTax = salary * getTaxConstants().ficaEmployerRate;
+  const employeePayrollTax = salary * getTaxConstants().ficaEmployeeRate;
 
   const corporateTaxableIncome = Math.max(
     0,
     base.netBusinessIncome - salary - employerPayrollTax,
   );
-  const federalCorpTax = corporateTaxableIncome * CORP_TAX_RATE;
+  const federalCorpTax = corporateTaxableIncome * getTaxConstants().corpTaxRate;
   const stateCorpTax = stateCorporateTax(
     profile.taxResidencyState,
     corporateTaxableIncome,

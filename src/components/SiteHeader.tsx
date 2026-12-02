@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { DesktopWindowControls } from "@/components/DesktopWindowControls";
+import { TaxLogicBridge, TaxLogicButton } from "@/components/TaxLogicControls";
 
 const links = [
   { href: "/choosing-a-school", label: "Choosing a School" },
@@ -17,6 +18,7 @@ export function SiteHeader() {
 
   return (
     <header className="no-print sticky top-0 z-40 border-b border-line/80 bg-ink/80 backdrop-blur-md">
+      <TaxLogicBridge />
       {/* Desktop only: right padding keeps nav clear of the window buttons */}
       <div className="nil-header-inner mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4">
         <DesktopWindowControls />
@@ -30,6 +32,7 @@ export function SiteHeader() {
           </span>
         </Link>
         <nav className="flex items-center gap-1 sm:gap-2">
+          <TaxLogicButton />
           {links.map((l) => {
             const active =
               pathname === l.href || pathname.startsWith(`${l.href}/`);

@@ -10,6 +10,16 @@ contextBridge.exposeInMainWorld("nilDesktop", {
   isDesktop: true,
   platform: process.platform,
   windowControl: (action) => ipcRenderer.send("nil-window-control", action),
+  // Tax tables: NIL-Tax-Logic.xlsx in the user's data folder (see electron/main.cjs).
+  taxWorkbook: {
+    read: () => ipcRenderer.invoke("nil-tax-read"),
+    open: () => ipcRenderer.invoke("nil-tax-open"),
+    onChange: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on("nil-tax-changed", listener);
+      return () => ipcRenderer.removeListener("nil-tax-changed", listener);
+    },
+  },
 });
 
 // Mark the page so desktop-only styling applies (hidden scrollbar, draggable header).

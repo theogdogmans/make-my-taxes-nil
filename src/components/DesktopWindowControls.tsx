@@ -1,18 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-type NilDesktopApi = {
-  isDesktop: true;
-  platform: string;
-  windowControl: (action: "minimize" | "maximize" | "close") => void;
-};
-
-declare global {
-  interface Window {
-    nilDesktop?: NilDesktopApi;
-  }
-}
+import { type NilDesktopApi } from "@/lib/desktop-api";
 
 /**
  * Minimize / maximize / close buttons for the desktop app.

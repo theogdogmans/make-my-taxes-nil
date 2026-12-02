@@ -1,4 +1,5 @@
 import type { FilingStatus } from "../types";
+import { currentTaxOverrides } from "./tax-overrides";
 
 /**
  * Year-specific federal parameters.
@@ -171,7 +172,8 @@ const TY2026: TaxYearParams = {
   bonusDepreciationRate: 1,
 };
 
-const TABLES: Record<SupportedTaxYear, TaxYearParams> = {
+/** Built-in tables. NIL-Tax-Logic.xlsx overrides these on the desktop app. */
+export const BUILT_IN_TAX_YEARS: Record<SupportedTaxYear, TaxYearParams> = {
   2025: TY2025,
   2026: TY2026,
 };
@@ -187,12 +189,13 @@ export function getTaxYearParams(taxYear: number): {
   isProxy: boolean;
   note?: string;
 } {
-  if (taxYear in TABLES) {
-    return { params: TABLES[taxYear as SupportedTaxYear], isProxy: false };
+  const tables = currentTaxOverrides().years ?? BUILT_IN_TAX_YEARS;
+  if (taxYear in tables) {
+    return { params: tables[taxYear as SupportedTaxYear], isProxy: false };
   }
   const clamped: SupportedTaxYear = taxYear > 2026 ? 2026 : 2025;
   return {
-    params: TABLES[clamped],
+    params: tables[clamped],
     isProxy: true,
     note: `No tax tables for ${taxYear}; using ${clamped} figures as a proxy.`,
   };

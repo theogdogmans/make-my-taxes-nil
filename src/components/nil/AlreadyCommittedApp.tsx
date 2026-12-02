@@ -30,6 +30,7 @@ import {
 import { FEDERAL_NIL_BILL, NIL_LAWS_AS_OF } from "@/lib/nil/state-nil-laws";
 import { nonresidentIncomeTax } from "@/lib/tax/state";
 import { runComparison } from "@/lib/tax/engine";
+import { useTaxDataVersion } from "@/lib/tax/use-tax-data";
 import type {
   FilingStatus,
   MerchStateSales,
@@ -79,6 +80,7 @@ export function AlreadyCommittedApp() {
     : (committed?.filingStatus ?? filingStatus);
 
   const stateInfo = PLANNING_STATES.find((s) => s.code === effectivePlayState)!;
+  const taxVersion = useTaxDataVersion();
   const outOfState = useMemo(
     () =>
       appearances.filter(
@@ -104,6 +106,7 @@ export function AlreadyCommittedApp() {
       effectivePlayState,
       outOfState,
       merchSales,
+      taxVersion,
     ],
   );
 
@@ -116,7 +119,7 @@ export function AlreadyCommittedApp() {
           state: effectivePlayState,
         }),
       ),
-    [effectiveNilIncome, effectiveFilingStatus, effectivePlayState],
+    [effectiveNilIncome, effectiveFilingStatus, effectivePlayState, taxVersion],
   );
 
   const recommended = comparison.results.find((r) => r.entity === comparison.recommended)!;
@@ -145,7 +148,7 @@ export function AlreadyCommittedApp() {
           : 0,
       };
     });
-  }, [outOfState, effectiveNilIncome, effectiveFilingStatus]);
+  }, [outOfState, effectiveNilIncome, effectiveFilingStatus, taxVersion]);
 
   const merchTax = useMemo(
     () => estimateMerchSalesTax(merchSales),

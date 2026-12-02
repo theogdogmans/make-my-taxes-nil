@@ -17,7 +17,10 @@
     "desktop": "npm run desktop:build && electron .",
     "desktop:pack": "npm run desktop:build && electron-builder --win",
     "desktop:dir": "npm run desktop:build && electron-builder --win --dir",
-    "desktop:mac": "npm run desktop:build && electron-builder --mac dmg --universal --publish never"
+    "desktop:mac": "npm run desktop:build && electron-builder --mac dmg --universal --publish never",
+    "desktop:blackboard": "powershell -ExecutionPolicy Bypass -File scripts\\Make-Blackboard-Zip.ps1",
+    "tax:build": "tsx scripts/build-tax-workbook.ts",
+    "tax:test": "tsx scripts/tax-workbook-test.ts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
@@ -38,6 +41,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   },
   "build": {
@@ -52,6 +56,12 @@
       "out/**/*",
       "package.json",
       "!node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "tax/NIL-Tax-Logic.xlsx",
+        "to": "NIL-Tax-Logic.xlsx"
+      }
     ],
     "win": {
       "target": [
@@ -87,7 +97,9 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["universal"]
+          "arch": [
+            "universal"
+          ]
         }
       ],
       "artifactName": "NIL-Mac-${version}.${ext}"

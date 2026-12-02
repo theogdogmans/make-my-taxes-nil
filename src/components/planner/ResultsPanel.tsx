@@ -11,6 +11,7 @@ import {
 } from "@/lib/tax/state";
 import { runComparison } from "@/lib/tax/engine";
 import { ENTITY_LABELS } from "@/lib/tax/constants";
+import { useTaxDataVersion } from "@/lib/tax/use-tax-data";
 import { ExportExcelButton } from "./ExportExcelButton";
 
 export function ResultsPanel({
@@ -420,13 +421,14 @@ function StateSection({
 }) {
   const defaultCompare = state.code === "FL" ? "CA" : "FL";
   const [compareCode, setCompareCode] = useState(defaultCompare);
+  const taxVersion = useTaxDataVersion();
   const compared = useMemo(
     () =>
       runComparison({
         ...comparison.profile,
         taxResidencyState: compareCode,
       }),
-    [comparison.profile, compareCode],
+    [comparison.profile, compareCode, taxVersion],
   );
   const other = getState(compareCode);
   const options = listStates().filter((s) => s.code !== state.code);

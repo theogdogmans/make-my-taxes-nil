@@ -33,6 +33,8 @@ import type {
   ViewMode,
 } from "@/lib/types";
 import { money, pct } from "@/lib/format";
+import { useTaxDataVersion } from "@/lib/tax/use-tax-data";
+import { TaxLogicStatus } from "@/components/TaxLogicControls";
 import { ResultsPanel } from "./ResultsPanel";
 import { ExportExcelButton } from "./ExportExcelButton";
 
@@ -67,7 +69,8 @@ export function PlannerApp() {
   const caseDirty =
     isCasePreset && !profilesEqual(profile, caseBaseline as AthleteProfile);
 
-  const comparison = useMemo(() => runComparison(profile), [profile]);
+  const taxVersion = useTaxDataVersion();
+  const comparison = useMemo(() => runComparison(profile), [profile, taxVersion]);
 
   function loadVariant(id: string) {
     const p = findVariant(id);
@@ -107,6 +110,7 @@ export function PlannerApp() {
 
   return (
     <div className="mx-auto max-w-7xl px-5 py-10">
+      <TaxLogicStatus />
       <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.24em] text-mint">

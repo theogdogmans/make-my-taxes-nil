@@ -5,7 +5,7 @@
  * This process opens a native application window and serves those files through
  * an internal app:// protocol. There is no web server, no port, and no browser.
  */
-const { app, BrowserWindow, protocol, net, dialog, session, Menu, ipcMain } = require("electron");
+const { app, BrowserWindow, protocol, net, dialog, session, Menu, ipcMain, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { pathToFileURL } = require("url");
@@ -78,6 +78,54 @@ function setupDownloads() {
     }
   });
 }
+
+// Tax tables: NIL-Tax-Logic.xlsx is copied into the user's data folder on first run.
+// Edits live there, so they survive app updates and the portable exe unpacking itself.
+const TAX_WORKBOOK = "NIL-Tax-Logic.xlsx";
+
+function taxTemplatePath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, TAX_WORKBOOK)
+    : path.join(app.getAppPath(), "tax", TAX_WORKBOOK);
+}
+
+function taxWorkbookPath() {
+  return path.join(app.getPath("userData"), TAX_WORKBOOK);
+}
+
+function ensureTaxWorkbook() {
+  const target = taxWorkbookPath();
+  if (!fs.existsSync(target)) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(taxTemplatePath(), target);
+  }
+  return target;
+}
+
+let taxWatchTimer = null;
+function watchTaxWorkbook() {
+  const file = ensureTaxWorkbook();
+  const name = path.basename(file);
+  // Excel saves by writing a new file, so watch the folder and filter by name.
+  fs.watch(path.dirname(file), (_event, filename) => {
+    if (filename && filename !== name) return;
+    clearTimeout(taxWatchTimer);
+    taxWatchTimer = setTimeout(() => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.webContents.send("nil-tax-changed");
+      }
+    }, 600);
+  });
+}
+
+ipcMain.handle("nil-tax-read", async () => {
+  return new Uint8Array(await fs.promises.readFile(ensureTaxWorkbook()));
+});
+
+ipcMain.handle("nil-tax-open", async () => {
+  // Resolves with an empty string on success, otherwise an error message.
+  return shell.openPath(ensureTaxWorkbook());
+});
 
 // Window buttons drawn inside the app header (no Windows title bar).
 const WINDOW_ACTIONS = new Set(["minimize", "maximize", "close"]);
@@ -155,6 +203,11 @@ if (!gotLock) {
     Menu.setApplicationMenu(IS_MAC ? buildMacMenu() : null);
     registerAppProtocol();
     setupDownloads();
+    try {
+      watchTaxWorkbook();
+    } catch (err) {
+      console.error("Tax workbook watcher could not start:", err);
+    }
     createWindow();
 
     app.on("activate", () => {

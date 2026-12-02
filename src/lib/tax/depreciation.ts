@@ -1,4 +1,4 @@
-import { MACRS_HALF_YEAR } from "./constants";
+import { getTaxConstants } from "./constants";
 import { getTaxYearParams } from "./tax-years";
 import type { AssetLine, DepreciationMethod } from "../types";
 
@@ -84,7 +84,7 @@ export function computeDepreciation(
         const basis = asset.cost - priorBonus;
         const yearIndex = taxYear - asset.placedInServiceYear;
         const rates =
-          MACRS_HALF_YEAR[asset.recoveryYears] ?? MACRS_HALF_YEAR[7];
+          getTaxConstants().macrs[asset.recoveryYears] ?? getTaxConstants().macrs[7];
         const rate = rates[yearIndex] ?? 0;
         const amount = basis * rate;
         detail.push({
@@ -95,7 +95,7 @@ export function computeDepreciation(
         continue;
       }
       const bonus = asset.cost * bonusRate;
-      const rates = MACRS_HALF_YEAR[asset.recoveryYears] ?? MACRS_HALF_YEAR[7];
+      const rates = getTaxConstants().macrs[asset.recoveryYears] ?? getTaxConstants().macrs[7];
       const macrs = (asset.cost - bonus) * (rates[0] ?? 0);
       detail.push({
         assetId: asset.id,
@@ -113,7 +113,7 @@ export function computeDepreciation(
   // MACRS only
   for (const asset of placed) {
     const yearIndex = taxYear - asset.placedInServiceYear;
-    const rates = MACRS_HALF_YEAR[asset.recoveryYears] ?? MACRS_HALF_YEAR[7];
+    const rates = getTaxConstants().macrs[asset.recoveryYears] ?? getTaxConstants().macrs[7];
     const rate = rates[yearIndex] ?? 0;
     const amount = asset.cost * rate;
     detail.push({
