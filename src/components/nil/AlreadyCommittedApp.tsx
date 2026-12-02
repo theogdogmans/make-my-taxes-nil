@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { money, pct } from "@/lib/format";
 import {
+  readAlreadyCommittedDraft,
+  saveAlreadyCommittedDraft,
+} from "@/lib/nil/already-committed-draft";
+import {
   clearCommittedSchool,
   readCommittedSchool,
   subscribeCommittedSchool,
@@ -61,6 +65,42 @@ export function AlreadyCommittedApp() {
   const [merchSales, setMerchSales] = useState<MerchStateSales[]>([]);
   /** Once the athlete edits inputs, stop auto-applying the committed-school seed. */
   const [manual, setManual] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+
+  // Restore session draft after mount (SSR-safe) so Planner → back keeps deals.
+  useEffect(() => {
+    const saved = readAlreadyCommittedDraft();
+    if (saved) {
+      setPlayState(saved.playState);
+      setNilIncome(saved.nilIncome);
+      setFilingStatus(saved.filingStatus);
+      setAppearances(saved.appearances);
+      setMerchSales(saved.merchSales);
+      setManual(saved.manual);
+    }
+    setDraftReady(true);
+  }, []);
+
+  // Persist calculator inputs so soft navigation does not wipe them.
+  useEffect(() => {
+    if (!draftReady) return;
+    saveAlreadyCommittedDraft({
+      playState,
+      nilIncome,
+      filingStatus,
+      appearances,
+      merchSales,
+      manual,
+    });
+  }, [
+    draftReady,
+    playState,
+    nilIncome,
+    filingStatus,
+    appearances,
+    merchSales,
+    manual,
+  ]);
 
   // A new Commit from Choosing a School must re-seed even if Clear left manual=true.
   useEffect(() => {
@@ -149,6 +189,73 @@ export function AlreadyCommittedApp() {
       };
     });
   }, [outOfState, effectiveNilIncome, effectiveFilingStatus, taxVersion]);
+
+  /**
+   * Per-deal away-state calculator rows.
+   * Tax is computed once per state on service income, then allocated across
+   * that state's appearance/social deals so totals stay consistent.
+   */
+  const awayDealRows = useMemo(() => {
+    const home = effectivePlayState;
+    const total = Math.max(1, effectiveNilIncome);
+    const away = appearances.filter(
+      (a) => a.state && a.amount > 0 && a.state !== home,
+    );
+
+    const serviceByState = new Map<string, number>();
+    for (const a of away) {
+      if (!activityGetsNonresidentIncomeTax(a.activity)) continue;
+      serviceByState.set(
+        a.state,
+        (serviceByState.get(a.state) ?? 0) + a.amount,
+      );
+    }
+
+    const taxByState = new Map<string, number>();
+    for (const [code, amount] of serviceByState) {
+      const info = PLANNING_STATES.find((s) => s.code === code);
+      if (!info?.hasIncomeTax) {
+        taxByState.set(code, 0);
+        continue;
+      }
+      const share = Math.min(1, amount / total);
+      taxByState.set(
+        code,
+        nonresidentIncomeTax(code, effectiveFilingStatus, amount, share),
+      );
+    }
+
+    return away.map((a) => {
+      const activity = a.activity ?? "appearance";
+      const info = PLANNING_STATES.find((s) => s.code === a.state);
+      const drivesNr = activityGetsNonresidentIncomeTax(activity);
+      const hasIncomeTax = info?.hasIncomeTax ?? false;
+      const stateService = serviceByState.get(a.state) ?? 0;
+      const stateTax = taxByState.get(a.state) ?? 0;
+      const estimatedTax =
+        drivesNr && hasIncomeTax && stateService > 0
+          ? Math.round(stateTax * (a.amount / stateService))
+          : 0;
+      return {
+        id: a.id,
+        state: a.state,
+        name: info?.name ?? a.state,
+        activity,
+        amount: a.amount,
+        drivesNr,
+        hasIncomeTax,
+        estimatedTax,
+        returnLikely: drivesNr && hasIncomeTax,
+        isAway: true as const,
+      };
+    });
+  }, [appearances, effectiveNilIncome, effectiveFilingStatus, effectivePlayState]);
+
+  const awayIncomeTotal = awayDealRows.reduce((s, r) => s + r.amount, 0);
+  const awayTaxTotal = nonresidentRows.reduce((s, r) => s + r.estimate, 0);
+  const awayReturnCount = new Set(
+    awayDealRows.filter((r) => r.returnLikely).map((r) => r.state),
+  ).size;
 
   const merchTax = useMemo(
     () => estimateMerchSalesTax(merchSales),
@@ -330,81 +437,141 @@ export function AlreadyCommittedApp() {
         <div className="sm:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg text-foam">
-              Multi-state NIL deals (sourcing)
+              Away-state income-tax calculator
             </h2>
             <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={addAppearance}>
               Add a deal / state
             </button>
           </div>
           <p className="mt-1 text-xs text-muted">
-            Tag how the money was earned and where. Appearance and social/ads can
-            drive nonresident income tax. Licensing usually follows residence.
-            Merch profit is income-taxed at home—use the merch checklist for
-            sales-tax nexus. Amounts are part of the NIL income above.
+            Enter deals earned outside {stateInfo.name}. Appearance and social/ads
+            rows estimate nonresident income tax for that state. Licensing usually
+            stays at residence ($0 away tax). Merch profit is income-taxed at
+            home—use the sales-tax calculator below for nexus. Amounts should be
+            part of the NIL income above.
           </p>
           {appearances.length > 0 && (
             <ul className="mt-3 space-y-3">
               {appearances.map((a) => {
                 const activity = a.activity ?? "appearance";
+                const deal = awayDealRows.find((r) => r.id === a.id);
+                const stateName =
+                  PLANNING_STATES.find((s) => s.code === a.state)?.name ?? a.state;
+                const drivesNr = activityGetsNonresidentIncomeTax(activity);
+                const hasIncomeTax =
+                  PLANNING_STATES.find((s) => s.code === a.state)?.hasIncomeTax ??
+                  false;
                 return (
                   <li
                     key={a.id}
                     className="space-y-2 rounded-xl border border-line/60 p-3"
                   >
-                    <div className="flex flex-wrap items-center gap-3">
-                      <select
-                        className="input-field max-w-xs"
-                        value={activity}
-                        onChange={(e) =>
-                          updateAppearance(a.id, {
-                            activity: e.target.value as NilIncomeActivity,
-                          })
-                        }
-                        aria-label="Income activity type"
-                      >
-                        {NIL_INCOME_ACTIVITIES.map((act) => (
-                          <option key={act} value={act}>
-                            {ACTIVITY_LABEL[act]}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        className="input-field max-w-xs"
-                        value={a.state}
-                        onChange={(e) =>
-                          updateAppearance(a.id, { state: e.target.value })
-                        }
-                        aria-label="Source state"
-                      >
-                        {PLANNING_STATES.filter(
-                          (s) => s.code !== effectivePlayState,
-                        ).map((s) => (
-                          <option key={s.code} value={s.code}>
-                            {s.name}
-                            {s.hasIncomeTax ? "" : " (no income tax)"}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min={0}
-                        step={500}
-                        className="input-field max-w-[12rem]"
-                        value={a.amount}
-                        onChange={(e) =>
-                          updateAppearance(a.id, {
-                            amount: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        aria-label="Income sourced to this state"
-                      />
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="block min-w-[10rem] flex-1 text-xs text-muted">
+                        Activity
+                        <select
+                          className="input-field mt-1"
+                          value={activity}
+                          onChange={(e) =>
+                            updateAppearance(a.id, {
+                              activity: e.target.value as NilIncomeActivity,
+                            })
+                          }
+                        >
+                          {NIL_INCOME_ACTIVITIES.map((act) => (
+                            <option key={act} value={act}>
+                              {ACTIVITY_LABEL[act]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block min-w-[10rem] flex-1 text-xs text-muted">
+                        Source state (away from {stateInfo.name})
+                        <select
+                          className="input-field mt-1"
+                          value={a.state}
+                          onChange={(e) =>
+                            updateAppearance(a.id, { state: e.target.value })
+                          }
+                        >
+                          {PLANNING_STATES.map((s) => (
+                            <option
+                              key={s.code}
+                              value={s.code}
+                              disabled={s.code === effectivePlayState}
+                            >
+                              {s.name}
+                              {s.code === effectivePlayState
+                                ? " (your play state)"
+                                : s.hasIncomeTax
+                                  ? ""
+                                  : " (no income tax)"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block w-[11rem] text-xs text-muted">
+                        Amount for this state ($)
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          className="input-field mt-1"
+                          value={a.amount ? String(a.amount) : ""}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, "");
+                            updateAppearance(a.id, {
+                              amount: raw === "" ? 0 : Number(raw),
+                            });
+                          }}
+                        />
+                      </label>
                       <button
                         type="button"
-                        className="text-xs text-muted underline underline-offset-2 hover:text-coral"
+                        className="mb-2 text-xs text-muted underline underline-offset-2 hover:text-coral"
                         onClick={() => removeAppearance(a.id)}
                       >
                         Remove
                       </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                      <span className="text-muted">
+                        Amount in {stateName}:{" "}
+                        <span className="font-semibold text-foam">
+                          {money(a.amount)}
+                        </span>
+                      </span>
+                      {a.state === effectivePlayState ? (
+                        <span className="rounded bg-coral/15 px-1.5 py-0.5 text-[10px] font-semibold text-coral">
+                          Pick a different state — this is your play state
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-muted">
+                            Est. nonresident tax:{" "}
+                            <span className="font-semibold text-foam">
+                              {money(deal?.estimatedTax ?? 0)}
+                            </span>
+                          </span>
+                          {deal?.returnLikely ? (
+                            <span className="rounded bg-sun/15 px-1.5 py-0.5 text-[10px] font-semibold text-sun">
+                              Possible nonresident return
+                            </span>
+                          ) : a.amount > 0 && drivesNr && !hasIncomeTax ? (
+                            <span className="text-muted">
+                              No wage income tax in this state
+                            </span>
+                          ) : a.amount > 0 && !drivesNr ? (
+                            <span className="text-muted">
+                              Sourced to residence for income tax
+                            </span>
+                          ) : a.amount === 0 ? (
+                            <span className="text-muted">
+                              Enter an amount to estimate tax
+                            </span>
+                          ) : null}
+                        </>
+                      )}
                     </div>
                     <p className="text-[11px] text-muted">
                       {ACTIVITY_SOURCING_NOTE[activity]}
@@ -413,6 +580,90 @@ export function AlreadyCommittedApp() {
                 );
               })}
             </ul>
+          )}
+          {awayDealRows.length > 0 && (
+            <>
+              <div className="mt-4 overflow-x-auto rounded-xl border border-line">
+                <table className="w-full min-w-[36rem] text-left text-sm">
+                  <thead className="bg-ink-2 text-[11px] uppercase tracking-wider text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">State</th>
+                      <th className="px-3 py-2 font-medium">Activity</th>
+                      <th className="px-3 py-2 font-medium">Amount</th>
+                      <th className="px-3 py-2 font-medium">Est. NR tax</th>
+                      <th className="px-3 py-2 font-medium">Return?</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {awayDealRows.map((row) => (
+                      <tr key={row.id} className="border-t border-line/60">
+                        <td className="px-3 py-2 text-foam">{row.name}</td>
+                        <td className="px-3 py-2 text-muted">
+                          {ACTIVITY_LABEL[row.activity]}
+                        </td>
+                        <td className="px-3 py-2 font-semibold text-foam">
+                          {money(row.amount)}
+                        </td>
+                        <td className="px-3 py-2 font-semibold text-foam">
+                          {money(row.estimatedTax)}
+                        </td>
+                        <td className="px-3 py-2 text-muted">
+                          {row.returnLikely ? (
+                            <span className="text-sun">Likely</span>
+                          ) : row.drivesNr && !row.hasIncomeTax ? (
+                            "No income tax"
+                          ) : (
+                            "Residence / N/A"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-line p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-muted">
+                    Away-state income entered
+                  </p>
+                  <p className="mt-1 font-display text-xl text-foam">
+                    {money(awayIncomeTotal)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Sum of deal amounts tagged outside {stateInfo.name}.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-muted">
+                    Est. nonresident income tax
+                  </p>
+                  <p className="mt-1 font-display text-xl text-foam">
+                    {money(awayTaxTotal)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Service income only; simplified brackets, no credits modeled.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-muted">
+                    Extra tax cost vs home-only
+                  </p>
+                  <p className="mt-1 font-display text-xl text-foam">
+                    {money(Math.abs(awayImpact))}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">
+                    {awayImpact === 0
+                      ? "Same modeled after-tax cash as keeping it all in your play state."
+                      : awayImpact > 0
+                        ? `About this much less after-tax cash than modeling everything in ${stateInfo.name} only.`
+                        : `Modeled after-tax cash is higher than home-only in this simplified run.`}
+                    {awayReturnCount > 0
+                      ? ` ${awayReturnCount} state${awayReturnCount === 1 ? "" : "s"} may need a nonresident return.`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+            </>
           )}
         </div>
 
@@ -501,13 +752,19 @@ export function AlreadyCommittedApp() {
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                       <span className="text-muted">
+                        Sales in this state:{" "}
+                        <span className="font-semibold text-foam">
+                          {money(r.sales)}
+                        </span>
+                      </span>
+                      <span className="text-muted">
                         Avg combined rate:{" "}
                         <span className="text-foam">
                           {est ? pct(est.rate, 2) : "—"}
                         </span>
                       </span>
                       <span className="text-muted">
-                        Est. sales tax:{" "}
+                        Est. sales tax for this state:{" "}
                         <span className="font-semibold text-foam">
                           {money(est?.estimatedTax ?? 0)}
                         </span>
@@ -528,33 +785,74 @@ export function AlreadyCommittedApp() {
             </ul>
           )}
           {merchTax.rows.length > 0 && (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-line p-3">
-                <p className="text-[11px] uppercase tracking-wider text-muted">
-                  Est. sales tax on all entered sales
-                </p>
-                <p className="mt-1 font-display text-xl text-foam">
-                  {money(merchTax.estimatedTaxAll)}
-                </p>
-                <p className="mt-1 text-[11px] text-muted">
-                  If you collected in every destination state listed (before
-                  marketplace rules).
-                </p>
+            <>
+              <div className="mt-4 overflow-x-auto rounded-xl border border-line">
+                <table className="w-full min-w-[32rem] text-left text-sm">
+                  <thead className="bg-ink-2 text-[11px] uppercase tracking-wider text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">State</th>
+                      <th className="px-3 py-2 font-medium">Sales</th>
+                      <th className="px-3 py-2 font-medium">Txns</th>
+                      <th className="px-3 py-2 font-medium">Rate</th>
+                      <th className="px-3 py-2 font-medium">Est. tax</th>
+                      <th className="px-3 py-2 font-medium">Nexus</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {merchTax.rows.map((row, i) => {
+                      const name =
+                        PLANNING_STATES.find((s) => s.code === row.state)?.name ??
+                        row.state;
+                      return (
+                        <tr key={`${row.state}-${i}`} className="border-t border-line/60">
+                          <td className="px-3 py-2 text-foam">{name}</td>
+                          <td className="px-3 py-2 text-foam">{money(row.sales)}</td>
+                          <td className="px-3 py-2 text-muted">{row.transactions}</td>
+                          <td className="px-3 py-2 text-muted">{pct(row.rate, 2)}</td>
+                          <td className="px-3 py-2 font-semibold text-foam">
+                            {money(row.estimatedTax)}
+                          </td>
+                          <td className="px-3 py-2 text-muted">
+                            {row.flagged ? (
+                              <span className="text-sun">Possible</span>
+                            ) : (
+                              "Under threshold"
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              <div className="rounded-xl border border-line p-3">
-                <p className="text-[11px] uppercase tracking-wider text-muted">
-                  Est. tax where nexus is flagged
-                </p>
-                <p className="mt-1 font-display text-xl text-foam">
-                  {money(merchTax.estimatedTaxIfNexus)}
-                </p>
-                <p className="mt-1 text-[11px] text-muted">
-                  {merchTax.flaggedCount === 0
-                    ? "No states over the common threshold yet."
-                    : `${merchTax.flaggedCount} state${merchTax.flaggedCount === 1 ? "" : "s"} over ~${money(COMMON_NEXUS_SALES)} / ${COMMON_NEXUS_TRANSACTIONS} txns.`}
-                </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-line p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-muted">
+                    Est. sales tax on all entered sales
+                  </p>
+                  <p className="mt-1 font-display text-xl text-foam">
+                    {money(merchTax.estimatedTaxAll)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Sum of the per-state estimates above (before marketplace
+                    rules).
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-muted">
+                    Est. tax where nexus is flagged
+                  </p>
+                  <p className="mt-1 font-display text-xl text-foam">
+                    {money(merchTax.estimatedTaxIfNexus)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">
+                    {merchTax.flaggedCount === 0
+                      ? "No states over the common threshold yet."
+                      : `${merchTax.flaggedCount} state${merchTax.flaggedCount === 1 ? "" : "s"} over ~${money(COMMON_NEXUS_SALES)} / ${COMMON_NEXUS_TRANSACTIONS} txns.`}
+                  </p>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
       </section>
@@ -679,14 +977,14 @@ export function AlreadyCommittedApp() {
         </ul>
         {outOfState.length > 0 && (
           <p className="text-sm text-muted">
-            Away-state income lowers the recommended structure&apos;s year-1 after-tax
-            cash by{" "}
-            <span className={awayImpact > 0 ? "text-coral" : "text-mint"}>
+            Compared with keeping it all in {stateInfo.name}, away-state deals add
+            about{" "}
+            <span className="font-semibold text-foam">
               {money(Math.abs(awayImpact))}
             </span>{" "}
-            compared with keeping it all in {stateInfo.name}. The calculator does not
-            model a credit for taxes paid to other states. Confirm the nonresident
-            figures with a tax professional before you rely on them.
+            of extra modeled tax cost (less year-1 after-tax cash). Credits for taxes
+            paid to other states are not modeled. Confirm with a tax professional
+            before you rely on these figures.
           </p>
         )}
       </section>

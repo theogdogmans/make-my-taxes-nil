@@ -7,7 +7,11 @@ import {
   DEFAULT_NIL_RULES,
   runComparison,
 } from "@/lib/tax/engine";
-import { listStates, type StateTaxInfo } from "@/lib/tax/state";
+import {
+  listStates,
+  nonresidentIncomeTax,
+  type StateTaxInfo,
+} from "@/lib/tax/state";
 import {
   SUPPORTED_TAX_YEARS,
   type SupportedTaxYear,
@@ -15,6 +19,7 @@ import {
 import {
   ACTIVITY_LABEL,
   ACTIVITY_SOURCING_NOTE,
+  activityGetsNonresidentIncomeTax,
   COMMON_NEXUS_SALES,
   COMMON_NEXUS_TRANSACTIONS,
   NIL_INCOME_ACTIVITIES,
@@ -26,6 +31,7 @@ import {
 } from "@/lib/nil/sales-tax";
 import type {
   AthleteProfile,
+  FilingStatus,
   MerchStateSales,
   NilIncomeActivity,
   OutOfStateAppearance,
@@ -638,6 +644,9 @@ function AdvisorForm({
         <OutOfStateEditor
           rows={nilRules.outOfStateAppearances}
           states={states}
+          residency={profile.taxResidencyState}
+          filingStatus={profile.filingStatus}
+          nilIncome={profile.incomes.reduce((s, i) => s + i.amount, 0)}
           onChange={(outOfStateAppearances) =>
             patchProfile({
               nilRules: { ...nilRules, outOfStateAppearances },
@@ -671,104 +680,185 @@ function AdvisorForm({
 function OutOfStateEditor({
   rows,
   states,
+  residency,
+  filingStatus,
+  nilIncome,
   onChange,
 }: {
   rows: OutOfStateAppearance[];
   states: StateTaxInfo[];
+  residency: string;
+  filingStatus: FilingStatus;
+  nilIncome: number;
   onChange: (rows: OutOfStateAppearance[]) => void;
 }) {
+  const total = Math.max(1, nilIncome);
+  const dealRows = rows
+    .filter((r) => r.state && r.amount > 0)
+    .map((r) => {
+      const activity = r.activity ?? "appearance";
+      const info = states.find((s) => s.code === r.state);
+      const drivesNr = activityGetsNonresidentIncomeTax(activity);
+      const hasIncomeTax = info?.hasIncomeTax ?? false;
+      const share = Math.min(1, r.amount / total);
+      const estimatedTax =
+        drivesNr && hasIncomeTax
+          ? nonresidentIncomeTax(r.state, filingStatus, r.amount, share)
+          : 0;
+      return {
+        id: r.id,
+        state: r.state,
+        name: info?.name ?? r.state,
+        activity,
+        amount: r.amount,
+        drivesNr,
+        hasIncomeTax,
+        estimatedTax,
+        returnLikely: drivesNr && hasIncomeTax,
+      };
+    });
+  const awayIncome = dealRows.reduce((s, r) => s + r.amount, 0);
+  const awayTax = dealRows.reduce((s, r) => s + r.estimatedTax, 0);
+  const returnCount = new Set(
+    dealRows.filter((r) => r.returnLikely).map((r) => r.state),
+  ).size;
+  const homeName =
+    states.find((s) => s.code === residency)?.name ?? residency;
+
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
         <h4 className="text-xs font-semibold text-foam">
-          Multi-state NIL deals (sourcing)
+          Away-state income-tax calculator
         </h4>
         <button
           type="button"
           className="text-xs font-semibold text-mint"
-          onClick={() =>
+          onClick={() => {
+            const other =
+              states.find((s) => s.code !== residency)?.code ?? "TX";
             onChange([
               ...rows,
               {
                 id: uid(),
-                state: "TX",
+                state: other,
                 amount: 0,
                 activity: "appearance",
               },
-            ])
-          }
+            ]);
+          }}
         >
           + Add deal / state
         </button>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-muted">
-        Tag how the money was earned. Appearance and social/ads rows can drive
-        nonresident income tax. Licensing usually follows residence. Merch profit
-        is income-taxed at home; use the merch checklist below for sales-tax nexus.
+        Enter deals outside {homeName}. Appearance / social-ads estimate
+        nonresident income tax; licensing stays at residence. Merch income tax
+        is at home—use the sales-tax calculator below for nexus.
       </p>
       <div className="space-y-3">
         {rows.map((row, idx) => {
           const activity = row.activity ?? "appearance";
+          const deal = dealRows.find((d) => d.id === row.id);
+          const stateName =
+            states.find((s) => s.code === row.state)?.name ?? row.state;
+          const drivesNr = activityGetsNonresidentIncomeTax(activity);
+          const hasIncomeTax =
+            states.find((s) => s.code === row.state)?.hasIncomeTax ?? false;
           return (
             <div
               key={row.id}
               className="space-y-2 rounded-lg border border-line/60 p-2.5"
             >
-              <div className="flex flex-wrap gap-2">
-                <select
-                  className="input-field min-w-[10rem] flex-1"
-                  value={activity}
-                  aria-label="Income activity type"
-                  onChange={(e) => {
-                    const next = [...rows];
-                    next[idx] = {
-                      ...row,
-                      activity: e.target.value as NilIncomeActivity,
-                    };
-                    onChange(next);
-                  }}
-                >
-                  {NIL_INCOME_ACTIVITIES.map((a) => (
-                    <option key={a} value={a}>
-                      {ACTIVITY_LABEL[a]}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input-field min-w-[9rem] flex-1"
-                  value={row.state}
-                  aria-label="Source state"
-                  onChange={(e) => {
-                    const next = [...rows];
-                    next[idx] = { ...row, state: e.target.value };
-                    onChange(next);
-                  }}
-                >
-                  {states.map((s) => (
-                    <option key={s.code} value={s.code}>
-                      {s.name} {s.hasIncomeTax ? "" : "(no income tax)"}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={0}
-                  className="input-field w-28"
-                  value={row.amount}
-                  aria-label="Amount sourced to this state"
-                  onChange={(e) => {
-                    const next = [...rows];
-                    next[idx] = { ...row, amount: Number(e.target.value) };
-                    onChange(next);
-                  }}
-                />
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="block min-w-[9rem] flex-1 text-xs text-muted">
+                  Activity
+                  <select
+                    className="input-field mt-1"
+                    value={activity}
+                    onChange={(e) => {
+                      const next = [...rows];
+                      next[idx] = {
+                        ...row,
+                        activity: e.target.value as NilIncomeActivity,
+                      };
+                      onChange(next);
+                    }}
+                  >
+                    {NIL_INCOME_ACTIVITIES.map((a) => (
+                      <option key={a} value={a}>
+                        {ACTIVITY_LABEL[a]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block min-w-[9rem] flex-1 text-xs text-muted">
+                  Source state
+                  <select
+                    className="input-field mt-1"
+                    value={row.state}
+                    onChange={(e) => {
+                      const next = [...rows];
+                      next[idx] = { ...row, state: e.target.value };
+                      onChange(next);
+                    }}
+                  >
+                    {states.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.name} {s.hasIncomeTax ? "" : "(no income tax)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block w-28 text-xs text-muted">
+                  Amount ($)
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="input-field mt-1"
+                    value={row.amount ? String(row.amount) : ""}
+                    placeholder="0"
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/[^\d]/g, "");
+                      const next = [...rows];
+                      next[idx] = {
+                        ...row,
+                        amount: raw === "" ? 0 : Number(raw),
+                      };
+                      onChange(next);
+                    }}
+                  />
+                </label>
                 <button
                   type="button"
-                  className="px-2 text-xs text-coral"
+                  className="mb-2 px-2 text-xs text-coral"
                   onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
                 >
                   ✕
                 </button>
+              </div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
+                <span>
+                  {stateName}:{" "}
+                  <span className="font-semibold text-foam">
+                    {money(row.amount)}
+                  </span>
+                </span>
+                <span>
+                  Est. NR tax{" "}
+                  <span className="font-semibold text-foam">
+                    {money(deal?.estimatedTax ?? 0)}
+                  </span>
+                </span>
+                {deal?.returnLikely ? (
+                  <span className="rounded bg-sun/15 px-1.5 py-0.5 text-[10px] font-semibold text-sun">
+                    Possible return
+                  </span>
+                ) : row.amount > 0 && drivesNr && !hasIncomeTax ? (
+                  <span>No wage income tax</span>
+                ) : row.amount > 0 && !drivesNr ? (
+                  <span>Residence / N/A</span>
+                ) : null}
               </div>
               <p className="text-[11px] text-muted">
                 {ACTIVITY_SOURCING_NOTE[activity]}
@@ -781,6 +871,54 @@ function OutOfStateEditor({
             None. Add each away-state deal: appearances, social/ads filmed
             elsewhere, licensing, or merch income you want to tag.
           </p>
+        )}
+        {dealRows.length > 0 && (
+          <>
+            <div className="overflow-x-auto rounded-lg border border-line/60">
+              <table className="w-full min-w-[28rem] text-left text-xs">
+                <thead className="bg-ink-2 text-[10px] uppercase tracking-wider text-muted">
+                  <tr>
+                    <th className="px-2 py-1.5 font-medium">State</th>
+                    <th className="px-2 py-1.5 font-medium">Activity</th>
+                    <th className="px-2 py-1.5 font-medium">Amount</th>
+                    <th className="px-2 py-1.5 font-medium">Est. NR tax</th>
+                    <th className="px-2 py-1.5 font-medium">Return?</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dealRows.map((r) => (
+                    <tr key={r.id} className="border-t border-line/50">
+                      <td className="px-2 py-1.5 text-foam">{r.name}</td>
+                      <td className="px-2 py-1.5 text-muted">
+                        {ACTIVITY_LABEL[r.activity]}
+                      </td>
+                      <td className="px-2 py-1.5 font-semibold text-foam">
+                        {money(r.amount)}
+                      </td>
+                      <td className="px-2 py-1.5 font-semibold text-foam">
+                        {money(r.estimatedTax)}
+                      </td>
+                      <td className="px-2 py-1.5 text-muted">
+                        {r.returnLikely ? (
+                          <span className="text-sun">Likely</span>
+                        ) : r.drivesNr && !r.hasIncomeTax ? (
+                          "No tax"
+                        ) : (
+                          "N/A"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-muted">
+              Away income {money(awayIncome)} · Est. NR tax {money(awayTax)} ·{" "}
+              {returnCount === 0
+                ? "no nonresident returns flagged"
+                : `${returnCount} state${returnCount === 1 ? "" : "s"} may need a return`}
+            </p>
+          </>
         )}
       </div>
     </div>
@@ -905,7 +1043,8 @@ function MerchNexusEditor({
               </div>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
                 <span>
-                  Rate {pct(rate, 2)} · Est. tax{" "}
+                  Sales {money(row.sales)} · Rate {pct(rate, 2)} · Est. tax this
+                  state{" "}
                   <span className="font-semibold text-foam">
                     {money(estimatedTax)}
                   </span>
@@ -926,12 +1065,49 @@ function MerchNexusEditor({
           </p>
         )}
         {summary.rows.length > 0 && (
-          <p className="text-[11px] text-muted">
-            All destinations: {money(summary.estimatedTaxAll)} est. · Nexus
-            flagged: {money(summary.estimatedTaxIfNexus)} est. (
-            {summary.flaggedCount} state
-            {summary.flaggedCount === 1 ? "" : "s"})
-          </p>
+          <>
+            <div className="overflow-x-auto rounded-lg border border-line/60">
+              <table className="w-full min-w-[28rem] text-left text-xs">
+                <thead className="bg-ink-2 text-[10px] uppercase tracking-wider text-muted">
+                  <tr>
+                    <th className="px-2 py-1.5 font-medium">State</th>
+                    <th className="px-2 py-1.5 font-medium">Sales</th>
+                    <th className="px-2 py-1.5 font-medium">Est. tax</th>
+                    <th className="px-2 py-1.5 font-medium">Nexus</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.rows.map((r) => (
+                    <tr
+                      key={`${r.state}-${r.sales}-${r.transactions}`}
+                      className="border-t border-line/50"
+                    >
+                      <td className="px-2 py-1.5 text-foam">
+                        {states.find((s) => s.code === r.state)?.name ?? r.state}
+                      </td>
+                      <td className="px-2 py-1.5 text-foam">{money(r.sales)}</td>
+                      <td className="px-2 py-1.5 font-semibold text-foam">
+                        {money(r.estimatedTax)}
+                      </td>
+                      <td className="px-2 py-1.5 text-muted">
+                        {r.flagged ? (
+                          <span className="text-sun">Possible</span>
+                        ) : (
+                          "Under"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-muted">
+              All destinations: {money(summary.estimatedTaxAll)} est. · Nexus
+              flagged: {money(summary.estimatedTaxIfNexus)} est. (
+              {summary.flaggedCount} state
+              {summary.flaggedCount === 1 ? "" : "s"})
+            </p>
+          </>
         )}
       </div>
     </div>

@@ -4,6 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { money, pct } from "@/lib/format";
 import {
+  readChoosingSchoolDraft,
+  saveChoosingSchoolDraft,
+} from "@/lib/nil/choosing-school-draft";
+import {
   createOffer,
   formatMoneyInput,
   parseMoneyInput,
@@ -52,6 +56,33 @@ export function ChoosingSchoolApp() {
   const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
   const [expandedState, setExpandedState] = useState<string | null>(DEFAULT_STATES[0]);
   const [committingKey, setCommittingKey] = useState<string | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+
+  // Restore shortlist after mount so Planner / Already Committed → back keeps offers.
+  useEffect(() => {
+    const saved = readChoosingSchoolDraft();
+    if (saved) {
+      setSelected(saved.selected);
+      setOffers(saved.offers);
+      setAmountDrafts(saved.amountDrafts);
+      setExpandedState(
+        saved.expandedState ??
+          (saved.selected[0] ?? null),
+      );
+    }
+    setDraftReady(true);
+  }, []);
+
+  // Persist until the athlete clears states or clears all offers.
+  useEffect(() => {
+    if (!draftReady) return;
+    saveChoosingSchoolDraft({
+      selected,
+      offers,
+      amountDrafts,
+      expandedState,
+    });
+  }, [draftReady, selected, offers, amountDrafts, expandedState]);
 
   // Soft-nav can keep this page's client state; clear the in-flight Commit label
   // when we land back here so recommit works after Clearing on Already Committed.
@@ -72,45 +103,57 @@ export function ChoosingSchoolApp() {
     [offerList],
   );
 
-  /** Quick-view state table follows the largest entered offer (not a fixed $200k sample). */
-  const quickView = useMemo(() => {
-    const scored = offerList
-      .map((offer) => ({
-        offer,
-        yearly: yearlyIncomeFromOffer(offer),
-      }))
-      .filter((row) => row.yearly > 0)
-      .sort((a, b) => b.yearly - a.yearly);
-    if (scored[0]) {
-      return {
-        nilIncome: scored[0].yearly,
-        filingStatus: scored[0].offer.filingStatus,
-        fromOffers: true as const,
-        sourceSchool: scored[0].offer.schoolName,
-      };
-    }
-    return {
-      nilIncome: STATE_SAMPLE_DEAL,
-      filingStatus: "single" as const,
-      fromOffers: false as const,
-      sourceSchool: null,
-    };
-  }, [offerList]);
+  /**
+   * Quick view:
+   * - With entered offers: one row per school (so Duke + UNC both appear for NC)
+   * - With no offers yet: one row per selected state on the sample NIL amount
+   */
+  const quickViewFromOffers = offerRankings.length > 0;
 
-  const rankings = useMemo(
+  /** Selected-state panels (accordion + state rules), ordered by after-tax cash. */
+  const statePanelRankings = useMemo(() => {
+    const lead = offerRankings[0];
+    const nilIncome = lead?.yearlyIncome ?? STATE_SAMPLE_DEAL;
+    const filingStatus = lead?.offer.filingStatus ?? "single";
+    return selected
+      .map((code) =>
+        rankState({
+          nilIncome,
+          filingStatus,
+          state: code,
+        }),
+      )
+      .sort((a, b) => b.bestCash - a.bestCash);
+  }, [selected, offerRankings]);
+
+  const sampleRankings = useMemo(
     () =>
       selected
         .map((code) =>
           rankState({
-            nilIncome: quickView.nilIncome,
-            filingStatus: quickView.filingStatus,
+            nilIncome: STATE_SAMPLE_DEAL,
+            filingStatus: "single",
             state: code,
           }),
         )
         .sort((a, b) => b.bestCash - a.bestCash),
-    [selected, quickView],
+    [selected],
   );
-  const topCash = rankings[0]?.bestCash ?? 0;
+
+  const schoolQuickRows = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of offerRankings) {
+      counts.set(row.offer.state, (counts.get(row.offer.state) ?? 0) + 1);
+    }
+    return offerRankings.map((row) => ({
+      ...row,
+      offersInState: counts.get(row.offer.state) ?? 1,
+    }));
+  }, [offerRankings]);
+
+  const topCash = quickViewFromOffers
+    ? topOfferCash
+    : (sampleRankings[0]?.bestCash ?? 0);
 
   function toggleState(code: string) {
     setSelected((prev) => {
@@ -421,12 +464,12 @@ export function ChoosingSchoolApp() {
           </p>
         </div>
 
-        {rankings.length === 0 && (
+        {statePanelRankings.length === 0 && (
           <p className="text-sm text-muted">Select a state first.</p>
         )}
 
         <div className="space-y-3">
-          {rankings.map((r) => {
+          {statePanelRankings.map((r) => {
             const schools = schoolsInState(r.code);
             const checked = offerList.filter((o) => o.state === r.code).length;
             const open = expandedState === r.code;
@@ -663,30 +706,96 @@ export function ChoosingSchoolApp() {
           State tax quick view
         </h2>
         <p className="mt-1 text-xs text-muted">
-          {quickView.fromOffers ? (
+          {quickViewFromOffers ? (
             <>
-              After-tax cash below uses your largest entered offer yearly NIL of{" "}
-              <span className="text-foam">{money(quickView.nilIncome)}</span>
-              {quickView.sourceSchool
-                ? ` (from ${quickView.sourceSchool})`
-                : ""}
-              {" "}for{" "}
-              {quickView.filingStatus === "mfj"
-                ? "married filing jointly"
-                : "a single filer"}
-              . Every selected state is run on that same amount so you can compare
-              tax rules.
+              Each school with an entered offer gets its own row, using that
+              school&apos;s yearly NIL and filing status (tax year{" "}
+              {PLANNING_TAX_YEAR}). Schools in the same state stay separate—for
+              example Duke and UNC both appear under North Carolina.
             </>
           ) : (
             <>
               No school offers entered yet, so this quick view uses a{" "}
-              {money(STATE_SAMPLE_DEAL)} sample for a single filer. Enter offers
-              above and this table will switch to those amounts.
+              {money(STATE_SAMPLE_DEAL)} sample for a single filer on each
+              selected state. Enter offers above and this table will switch to
+              one row per school.
             </>
           )}
         </p>
 
-        {rankings.length === 0 ? (
+        {quickViewFromOffers ? (
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[860px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-line text-xs uppercase tracking-wider text-muted">
+                  <th className="py-2 pr-3 font-medium">#</th>
+                  <th className="py-2 pr-3 font-medium">School</th>
+                  <th className="py-2 pr-3 font-medium">State</th>
+                  <th className="py-2 pr-3 font-medium">Yearly NIL</th>
+                  <th className="py-2 pr-3 font-medium">Best structure</th>
+                  <th className="py-2 pr-3 font-medium">After-tax cash</th>
+                  <th className="py-2 pr-3 font-medium">Vs. top</th>
+                  <th className="py-2 pr-3 font-medium">State income tax</th>
+                  <th className="py-2 pr-3 font-medium">NIL law</th>
+                </tr>
+              </thead>
+              <tbody className="text-foam">
+                {schoolQuickRows.map((row, i) => {
+                  const gap = row.yearOneCash - topCash;
+                  const { offer, ranking } = row;
+                  return (
+                    <tr
+                      key={offer.key}
+                      className="border-b border-line/60 align-top"
+                    >
+                      <td className="py-3 pr-3 text-muted">{i + 1}</td>
+                      <td className="py-3 pr-3">
+                        <span className="font-medium">{offer.schoolName}</span>
+                        <span className="block text-xs text-muted">
+                          {offer.conference}
+                        </span>
+                        <span className="block text-xs text-muted">
+                          {filingLabel(offer.filingStatus)}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 font-medium">
+                        {ranking.name}
+                        {row.offersInState > 1 && (
+                          <span className="mt-1 block rounded bg-mint/10 px-1.5 py-0.5 text-[10px] font-semibold text-mint">
+                            {row.offersInState} offers in this state
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-3 font-semibold">
+                        {money(row.yearlyIncome)}
+                      </td>
+                      <td className="py-3 pr-3">{ranking.bestLabel}</td>
+                      <td className="py-3 pr-3 font-semibold">
+                        {money(row.yearOneCash)}
+                      </td>
+                      <td
+                        className={`py-3 pr-3 ${gap === 0 ? "text-mint" : "text-coral"}`}
+                      >
+                        {gap === 0 ? "Top" : `-${money(Math.abs(gap))}`}
+                      </td>
+                      <td className="py-3 pr-3 text-xs text-muted">
+                        {taxSummary(offer.state)}
+                      </td>
+                      <td className="py-3 pr-3 text-xs text-muted">
+                        {nilStatusShort(ranking.nilLaw)}
+                        <span className="block">
+                          {ranking.nilLaw
+                            ? SCHOOL_PAY_LABEL[ranking.nilLaw.schoolPay]
+                            : ""}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : selected.length === 0 ? (
           <p className="mt-6 text-sm text-muted">
             Select at least one state to see the ranking.
           </p>
@@ -705,7 +814,7 @@ export function ChoosingSchoolApp() {
                 </tr>
               </thead>
               <tbody className="text-foam">
-                {rankings.map((r, i) => {
+                {sampleRankings.map((r, i) => {
                   const gap = r.bestCash - topCash;
                   return (
                     <tr key={r.code} className="border-b border-line/60 align-top">
@@ -749,12 +858,12 @@ export function ChoosingSchoolApp() {
           <h2 className="font-display text-xl text-foam">State rules</h2>
           <p className="mt-1 text-xs text-muted">
             Income tax and NIL law for each selected state. Tax rules are as of{" "}
-            {rankings[0]?.stateInfo.asOf ?? "January 1, 2026"}. NIL law is as of{" "}
-            {NIL_LAWS_AS_OF}.
+            {statePanelRankings[0]?.stateInfo.asOf ?? "January 1, 2026"}. NIL law
+            is as of {NIL_LAWS_AS_OF}.
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          {rankings.map((r) => (
+          {statePanelRankings.map((r) => (
             <article key={r.code} className="panel space-y-4 p-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="font-display text-lg text-foam">{r.name}</h3>
